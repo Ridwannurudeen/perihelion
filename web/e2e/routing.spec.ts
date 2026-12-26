@@ -136,8 +136,10 @@ test("public navigation reaches real routes, sections and deployment files", asy
     "/docs",
     "/status",
     "/app",
-    ...(sandboxDeployed ? ["/try"] : []),
+    // With the practice market, /app is the borrow page and the console has its own address.
+    ...(sandboxDeployed ? ["/app?view=console", "/try"] : []),
   ];
+  const consolePath = sandboxDeployed ? "/app?view=console" : "/app";
   const ids = new Map<string, string[]>();
   const links = new Set<string>();
   const titles = new Set<string>();
@@ -154,10 +156,12 @@ test("public navigation reaches real routes, sections and deployment files", asy
     const response = await page.goto(path);
     expect(response?.ok()).toBe(true);
     await expect(
-      page.locator(path === "/app" ? "#main-workspace" : "main h1").first(),
+      page.locator(path === consolePath ? "#main-workspace" : "main h1").first(),
     ).toBeVisible();
+    if (path !== consolePath)
+      await expect(page.locator("#main-workspace")).toHaveCount(0);
     titles.add(await page.title());
-    if (path !== "/app") {
+    if (path !== consolePath) {
       const current = page.locator('header [aria-current="page"], footer [aria-current="page"]').first();
       await expect(current).toHaveAttribute("href", path);
       const origin = new URL(page.url()).origin;
@@ -179,8 +183,8 @@ test("public navigation reaches real routes, sections and deployment files", asy
       await expect(
         page.locator('meta[name="twitter:image"]'),
       ).toHaveAttribute("content", ogImage ?? "");
-      // The sandbox signs transactions, so it is the one page here that loads the SDK.
-      if (path !== "/try") expect(
+      // These two sign practice transactions, so only they load the SDK here.
+      if (path !== "/try" && path !== "/app") expect(
         await page.evaluate(() =>
           performance
             .getEntriesByType("resource")
@@ -191,12 +195,13 @@ test("public navigation reaches real routes, sections and deployment files", asy
         ),
       ).toEqual([]);
     }
-    ids.set(
-      path,
-      await page
+    const { pathname } = new URL(page.url());
+    ids.set(pathname, [
+      ...(ids.get(pathname) ?? []),
+      ...(await page
         .locator("[id]")
-        .evaluateAll((nodes) => nodes.map((node) => node.id)),
-    );
+        .evaluateAll((nodes) => nodes.map((node) => node.id))),
+    ]);
     for (const href of await page
       .locator("a[href]")
       .evaluateAll((nodes) =>
@@ -293,7 +298,7 @@ test("phone menu opens and closes with keyboard and touch", async ({ browser }) 
   const launch = page.locator("header a.launch");
   await expect(launch).toHaveAttribute(
     "href",
-    sandboxDeployed ? "/try" : /^\/(app\?loan=frozen|security#measured)$/,
+    sandboxDeployed ? "/app" : /^\/(app\?loan=frozen|security#measured)$/,
   );
   await expect(
     menuBox.locator(`a[href="${await launch.getAttribute("href")}"]`),
@@ -336,7 +341,7 @@ test("the console says when testnet never answers, also while it tries again", a
     /soroban-testnet\.stellar\.org|horizon-testnet\.stellar\.org/,
     () => undefined,
   );
-  await page.goto("/app");
+  await page.goto("/app?view=console");
   await expect(page.getByRole("button", { name: "Reading…" })).toBeVisible();
   await page.clock.runFor(16_000);
   await expect(page.getByText("Testnet is not answering", { exact: true })).toBeVisible();

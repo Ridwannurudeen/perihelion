@@ -489,11 +489,13 @@ test("on a phone the button and both loans fit on the first screen", async ({ pa
   ).toBeLessThanOrEqual(0);
 });
 
-test("the home page opens the sandbox from its header and its first button", async ({ page }) => {
-  for (const place of ["nav", "main"]) {
-    await page.goto("/");
-    await page.locator(place).getByRole("link", { name: "Try to stop a loan" }).click();
-    await expect(page).toHaveURL(/\/try$/);
-    await expect(page.getByRole("button", { name: "Start two loans" })).toBeVisible();
-  }
+test("the home page opens the borrow page from its header and the sandbox from its first button", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "Borrow test dollars" }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole("button", { name: "Borrow 800 test dollars" })).toBeVisible();
+  await page.goto("/");
+  await page.locator("main").getByRole("link", { name: "Try to stop a loan" }).click();
+  await expect(page).toHaveURL(/\/try$/);
+  await expect(page.getByRole("button", { name: "Start two loans" })).toBeVisible();
 });
