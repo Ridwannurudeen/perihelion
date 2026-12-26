@@ -4365,6 +4365,8 @@ fi
 say "Building the test-only fast cover fixture (delay 40 ledgers)"
 FAST_SRC="$TEST_ROOT/cover-src"
 cp -r "$ROOT/contracts/cover" "$FAST_SRC"
+# The workspace's own versions, so that the build asks crates.io for nothing new.
+cp "$ROOT/Cargo.lock" "$FAST_SRC/"
 python3 - "$FAST_SRC" "$ROOT/blend-wasm/pool.wasm" <<'PY'
 import re, sys
 from pathlib import Path
