@@ -1,17 +1,17 @@
 /** The practice app at /app: test money, five things to do with it, one step at a time. */
 
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import type { AppChain, Snapshot } from "./chain-types";
+import type { AppChain, Loan, Snapshot } from "./chain-types";
 import * as text from "./copy";
 import { Icon } from "./icons";
 import { MarketProvider, useMarket, type Tab } from "./market";
-import { accountUrl, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
+import { accountUrl, LoanPicture, OutLink, Press, TabLink, txUrl, waitingText } from "./parts";
 import { Back } from "./tabs/Back";
 import { Borrow } from "./tabs/Borrow";
 import { Issuer } from "./tabs/Issuer";
 import { Lend } from "./tabs/Lend";
 import { Positions } from "./tabs/Positions";
-import { dollars, shareCount } from "./view";
+import { backStage, borrowStage, dollars, issuerLoans, shareCount } from "./view";
 
 const SCREENS: Record<Exclude<Tab, "drill">, { title: string; intro: string | null; Screen: ComponentType }> = {
   borrow: { title: text.BORROW_TITLE, intro: text.BORROW_INTRO, Screen: Borrow },
@@ -142,9 +142,32 @@ function AccountBar() {
   );
 }
 
+const UNIT = 10_000_000n;
+
+/** The loan the form starts with, after a freeze. */
+const EXAMPLE: Loan = {
+  escrow: "",
+  quote: null,
+  borrower: "",
+  backer: "",
+  shares: 1_000n * UNIT,
+  loan: 800n * UNIT,
+  reserve: 1_000n * UNIT,
+  fee: 0n,
+  maturity: 0,
+  drawBy: 0,
+  state: "open",
+  ending: null,
+  shareState: "frozen",
+  debt: 800n * UNIT,
+  paid: null,
+  borrowerShares: 0n,
+  backerCash: 0n,
+  backerShares: 0n,
+};
+
 function Welcome() {
-  const { start, connect, snapshot } = useMarket();
-  const open = snapshot.recent.filter((loan) => loan.state === "open").length;
+  const { start, connect } = useMarket();
   return (
     <header className="app-hero">
       <div>
@@ -160,20 +183,13 @@ function Welcome() {
         </div>
         <p className="app-small">{text.START_NOTE}</p>
       </div>
-      <dl className="app-facts">
-        <div>
-          <dt>{text.marketFacts.supplied}</dt>
-          <dd>{dollars(snapshot.pool.supplied)}</dd>
-        </div>
-        <div>
-          <dt>{text.marketFacts.open}</dt>
-          <dd>{open}</dd>
-        </div>
-        <div>
-          <dt>{text.marketFacts.asks}</dt>
-          <dd>{snapshot.asks.length}</dd>
-        </div>
-      </dl>
+      <figure className="app-example">
+        <figcaption>
+          <strong>{text.example.title}</strong>
+          <span>{text.example.text}</span>
+        </figcaption>
+        <LoanPicture loan={EXAMPLE} backer={text.end.buyer.toLowerCase()} />
+      </figure>
     </header>
   );
 }
@@ -184,7 +200,8 @@ function NoticeBox() {
   useEffect(() => {
     if (!notice || !box.current) return;
     box.current.focus({ preventScroll: true });
-    box.current.scrollIntoView({ block: "start" });
+    // The balances above it changed too, so show them together.
+    window.scrollTo({ top: 0 });
   }, [notice]);
   if (!notice) return null;
   return (
@@ -210,7 +227,18 @@ function NoticeBox() {
 }
 
 function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: ReactNode; stale: boolean; retry: () => void }) {
-  const { signedIn, tab, busy, notice, chain, viewer } = useMarket();
+  const { signedIn, tab, busy, notice, chain, viewer, snapshot, putAway } = useMarket();
+  const open = snapshot.recent.filter((loan) => loan.state === "open").length;
+  // Once there is a loan to look at, it takes the place of the tab's own title.
+  const underWay =
+    tab === "borrow"
+      ? borrowStage(snapshot, putAway)
+      : tab === "back"
+        ? backStage(snapshot, putAway)
+        : null;
+  const hasLoan =
+    (underWay !== null && (underWay.live.length > 0 || underWay.last !== null)) ||
+    (tab === "issuer" && issuerLoans(snapshot).length > 0);
   const { title, intro, Screen } =
     tab === "drill" ? { ...text.drill, Screen: () => drill } : SCREENS[tab];
   const Heading = signedIn ? "h1" : "h2";
@@ -231,14 +259,15 @@ function Page({ tabs, drill, stale, retry }: { tabs: readonly Tab[]; drill: Reac
       <Tabs tabs={tabs} />
       <NoticeBox />
       <div className="app-screen" key={tab}>
-        <div className="app-title">
+        <div className={hasLoan ? "app-said" : "app-title"}>
           <Heading>{title}</Heading>
           {intro ? <p>{intro}</p> : null}
         </div>
         <Screen />
       </div>
       <p className="app-foot">
-        {text.FOOT} {tab === "positions" ? null : <TabLink to="positions">{text.TABS.positions.label}</TabLink>}
+        {text.FOOT} {text.rightNow(open, snapshot.asks.length)}{" "}
+        {tab === "positions" ? null : <TabLink to="positions">{text.TABS.positions.label}</TabLink>}
       </p>
     </main>
   );

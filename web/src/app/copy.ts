@@ -14,7 +14,6 @@ export const START_STEPS = {
 } as const;
 export const FOOT =
   "Test money only, on Stellar's public test network. We made the shares, the dollars and the price. Where nobody else is present, our program plays that side.";
-export const NOT_OURS = "Practice only";
 
 export const TABS = {
   borrow: { label: "Borrow", short: "Borrow" },
@@ -31,7 +30,7 @@ export const TEST_DOLLARS = "Test dollars";
 export const TEST_SHARES = "Test shares";
 export const LENT = "Lent";
 export const GET_TEST_MONEY = "Get test money";
-export const TOP_UP = "Get more test money";
+export const TOP_UP = "Get test money";
 export const GOT_MONEY = "Your test money is here.";
 export const ACCOUNT = "Account";
 export const TEST_ACCOUNT_NOTE =
@@ -44,11 +43,12 @@ export const FORGET_NO = "Keep it";
 export const DISCONNECT = "Disconnect the wallet";
 export const NO_MONEY = "This account has no test money yet.";
 
-export const marketFacts = {
-  supplied: "Lent to the pool",
-  open: "Open loans",
-  asks: "Asks waiting for a buyer",
+export const example = {
+  title: "A frozen loan, drawn to scale",
+  text: "The shares are stuck, but the cash locked beforehand is more than the lenders are owed.",
 } as const;
+export const rightNow = (open: number, asks: number) =>
+  `Right now: ${open} open ${open === 1 ? "loan" : "loans"}, ${asks} ${asks === 1 ? "person" : "people"} asking for a buyer.`;
 
 /* ----------------------------------------------------------------- borrow */
 
@@ -141,7 +141,7 @@ export const BADGE = {
 } as const;
 
 export const loan = {
-  owe: (amount: string) => `You owe ${amount}`,
+  owe: (amount: string) => `You owe ${amount} test dollars`,
   borrowerFrozen: "Your shares are frozen",
   borrowerTaken: "The fund took your shares",
   ready: (backer: string, cash: string) => `${backer} locked ${cash} for your loan`,
@@ -176,17 +176,12 @@ export const loan = {
 
 export const row = {
   yourShares: "Shares in the loan",
-  lockedBy: "Cash locked by",
   borrower: "Borrower",
   interest: "Interest so far",
   dueIn: "Due in",
   due: "Due",
   borrowWithin: "Borrow within",
   fee: "Fee",
-  owed: "Owed to the lenders",
-  type: "Kind of buyer",
-  paidBuyer: "paid buyer contract",
-  plainBuyer: "your own account",
 } as const;
 
 export const YOU = "You";
@@ -197,6 +192,7 @@ export const picture = {
   shares: "Shares",
   locked: "Locked cash",
   owed: "Owed",
+  by: (who: string) => `by ${who}`,
   free: "held by the loan",
   frozen: "frozen",
   taken: "taken back by the fund",
@@ -283,12 +279,11 @@ export const lend = {
   button: (amount: string) => `Lend ${amount} test dollars`,
   plain: "Lend test dollars",
   outButton: (amount: string) => `Take out ${amount} test dollars`,
-  outAll: "Take out everything",
   rate: "Rate on borrowed dollars",
   rateValue: "about 1% a year",
   used: "Borrowed right now",
   out_: "Take it out",
-  outValue: "any time, while the pool has spare cash",
+  outValue: "any time the pool has cash",
   deposit: "Your deposit",
   depositNote:
     "Almost all of this pool's cash was lent by our program and little is borrowed, so interest here is close to nothing. That is why this shows seven decimals.",

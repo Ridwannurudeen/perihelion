@@ -51,15 +51,18 @@
   margin: 0;
 }
 
-.app :is(p, .app-loan p) a,
-.app-links a,
+.app :is(p, .app-links) a,
 .app-out {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.app-said {
+.app p a {
+  display: inline;
+}
+
+.app .app-said {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -118,22 +121,32 @@
   font-size: 1.1rem;
 }
 
-.app-facts {
+.app-hero .app-actions {
+  max-width: 340px;
+}
+
+.app-example {
   display: grid;
-  gap: 0;
-  border-top: 1px solid var(--rule);
-}
-
-.app-facts > div {
-  display: flex;
-  justify-content: space-between;
   gap: 16px;
-  padding-block: 8px;
-  border-bottom: 1px solid var(--rule);
+  margin: 0;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--app-cold-soft);
 }
 
-.app-facts dd {
-  font-weight: 600;
+.app-example figcaption {
+  display: grid;
+  gap: 4px;
+  color: var(--app-soft);
+  font-size: 0.95rem;
+}
+
+.app-example strong {
+  color: var(--ink);
+}
+
+.app-example .app-bar {
+  background: #fff;
 }
 
 /* -------------------------------------------------------------- account */
@@ -178,7 +191,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 4px 16px;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
 .app summary {
@@ -411,8 +425,8 @@
   }
 
   .app-hero {
-    grid-template-columns: minmax(0, 1fr) 320px;
-    align-items: end;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    align-items: center;
     gap: 64px;
   }
 
@@ -582,6 +596,7 @@
 .app-rows > div {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0 16px;
 }
@@ -713,7 +728,49 @@
 /* ---------------------------------------------------------------- loans */
 
 .app-loan {
+  container-type: inline-size;
+  max-width: none;
+}
+
+.app-pair .app-loan {
   max-width: 520px;
+}
+
+.app-loan-parts {
+  display: grid;
+  gap: 18px;
+}
+
+.app-loan-parts > div {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+
+.app-loan-parts > div:empty {
+  display: none;
+}
+
+@container (min-width: 820px) {
+  .app-loan-parts {
+    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  .app-loan-parts:has(> div:last-child:empty) {
+    grid-template-columns: minmax(0, 480px);
+  }
+}
+
+.app-asks-last {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.app-stack {
+  display: grid;
+  gap: 12px;
 }
 
 .app-loan > header {
@@ -846,7 +903,6 @@
 .app-freeze {
   display: grid;
   gap: 10px;
-  margin: 2px -8px -8px;
   padding: 18px;
   border-radius: 12px;
   background: var(--app-cold-soft);
@@ -909,7 +965,6 @@
 .app-steps li,
 .app-activity li {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0 14px;
   border-bottom: 1px solid var(--rule);
@@ -1045,4 +1100,11 @@
   max-width: 76ch;
   margin-top: 36px;
   font-size: 0.9rem;
+}
+
+@media (max-width: 760px) {
+  /* What gets the focus never ends up under the tabs. */
+  html:has(.app) {
+    scroll-padding-bottom: 76px;
+  }
 }

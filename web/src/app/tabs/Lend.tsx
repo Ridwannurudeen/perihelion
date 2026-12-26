@@ -1,7 +1,7 @@
 import { useState } from "react";
 import * as text from "../copy";
 import { useMarket } from "../market";
-import { AmountField, Choice, FormPress, Press, Rows } from "../parts";
+import { AmountField, Choice, FormPress, Rows } from "../parts";
 import { dollars, lendForm, poolUse, sevenDecimals, takeOutForm, typed } from "../view";
 
 export function Lend() {
@@ -40,16 +40,6 @@ export function Lend() {
               {sevenDecimals(lent)} <span>{text.DOLLARS}</span>
             </p>
             <p className="app-small">{text.lend.depositNote}</p>
-            <div className="app-actions">
-              <Press
-                id="takeOutAll"
-                onPress={() =>
-                  void run("takeOutAll", () => chain.takeOut("all"), text.done.takeOut(dollars(lent)))
-                }
-              >
-                {text.lend.outAll}
-              </Press>
-            </div>
           </section>
         ) : null}
         <form className="app-card" aria-label={text.lend.title} onSubmit={(event) => event.preventDefault()}>

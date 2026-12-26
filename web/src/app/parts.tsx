@@ -8,6 +8,7 @@ import { useMarket, type Busy, type Tab } from "./market";
 import {
   dollars,
   loanCard,
+  nameOf,
   otherSide,
   shareCount,
   type Button as LoanButton,
@@ -251,7 +252,7 @@ export function Badge({ label, tone }: { label: string; tone: Tone }) {
 /* ----------------------------------------------------------------- a loan */
 
 /** The whole loan drawn to one scale: the shares, the locked cash, and what is owed. */
-export function LoanPicture({ loan }: { loan: Loan }) {
+export function LoanPicture({ loan, backer }: { loan: Loan; backer: string }) {
   const percent = (part: bigint) => `${Number((part * 1000n) / (loan.reserve || 1n)) / 10}%`;
   const paidByCash = loan.ending === "paid-by-cash";
   const paid = loan.paid ?? loan.loan;
@@ -292,7 +293,7 @@ export function LoanPicture({ loan }: { loan: Loan }) {
           ) : (
             <>
               <strong>{dollars(loan.reserve)}</strong>{" "}
-              {loan.state === "closed" ? text.picture.unused : null}
+              {loan.state === "closed" ? text.picture.unused : text.picture.by(backer)}
             </>
           )}
         </dd>
@@ -412,30 +413,38 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
         <h2 id={heading}>{card.title}</h2>
         <Badge {...card.badge} />
       </header>
-      {card.text ? <p className="app-lead">{card.text}</p> : null}
-      {card.end ? <EndTable end={card.end} /> : null}
-      {loan.state === "open" || loan.state === "closed" ? <LoanPicture loan={loan} /> : null}
-      {card.rows.length > 0 ? <Rows rows={card.rows} /> : null}
-      {card.main || card.second || after ? (
-        <div className="app-actions">
-          {card.main ? <LoanPress loan={loan} button={card.main} kind="main" /> : null}
-          {card.second ? <LoanPress loan={loan} button={card.second} kind="plain" /> : null}
-          {after}
+      <div className="app-loan-parts">
+        <div>
+          {card.text ? <p className="app-lead">{card.text}</p> : null}
+          {card.end ? <EndTable end={card.end} /> : null}
+          {loan.state === "open" || loan.state === "closed" ? (
+            <LoanPicture loan={loan} backer={nameOf(loan.backer, viewer)} />
+          ) : null}
+          {card.rows.length > 0 ? <Rows rows={card.rows} /> : null}
+          {card.main || card.second || after ? (
+            <div className="app-actions">
+              {card.main ? <LoanPress loan={loan} button={card.main} kind="main" /> : null}
+              {card.second ? <LoanPress loan={loan} button={card.second} kind="plain" /> : null}
+              {after}
+            </div>
+          ) : null}
+          {card.role === "borrower" && loan.state === "open" && loan.shareState !== "free" ? (
+            <div className="app-actions">
+              <LoanPress loan={loan} kind="link" button={{ action: "repay", label: text.act.repayAnyway }} />
+              {loan.shareState === "taken-back" ? <p className="app-small">{text.loan.takenRepay}</p> : null}
+            </div>
+          ) : null}
         </div>
-      ) : null}
-      {card.role === "borrower" && loan.state === "open" && loan.shareState !== "free" ? (
-        <div className="app-actions">
-          <LoanPress loan={loan} kind="link" button={{ action: "repay", label: text.act.repayAnyway }} />
-          {loan.shareState === "taken-back" ? <p className="app-small">{text.loan.takenRepay}</p> : null}
+        <div>
+          {card.freeze ? <FreezeBox loan={loan} /> : null}
+          <LoanSteps entries={entriesOf(history, loan)} />
+          {loan.shareState !== "free" && card.end ? (
+            <p>
+              <a href="/try">{text.end.compare}</a>
+            </p>
+          ) : null}
         </div>
-      ) : null}
-      {card.freeze ? <FreezeBox loan={loan} /> : null}
-      {loan.shareState !== "free" && card.end ? (
-        <p>
-          <a href="/try">{text.end.compare}</a>
-        </p>
-      ) : null}
-      <LoanSteps entries={entriesOf(history, loan)} />
+      </div>
     </article>
   );
 }

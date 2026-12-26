@@ -74,7 +74,7 @@ export function Back() {
       ) : null}
       {inviteGone ? <p className="app-note">{text.back.gone}</p> : null}
       <div className="app-pair">
-        <div>
+        <div className={asks.length === 0 ? "app-asks-last" : undefined}>
           <section className="app-card" aria-labelledby="asks">
             <h2 id="asks">{text.back.asks}</h2>
             {asks.length === 0 ? (

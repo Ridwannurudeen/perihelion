@@ -489,9 +489,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
 
   if (loan.state === "open") {
     const rows = [
-      role === "borrower"
-        ? { label: text.row.lockedBy, value: nameOf(loan.backer, viewer) }
-        : { label: text.row.borrower, value: nameOf(loan.borrower, viewer) },
+      ...(role === "borrower" ? [] : [{ label: text.row.borrower, value: nameOf(loan.borrower, viewer) }]),
       ...(role === "backer" ? [{ label: text.row.fee, value: dollars(loan.fee) }] : []),
       { label: text.row.interest, value: exact(loan.debt > loan.loan ? loan.debt - loan.loan : 0n) },
       due

@@ -11,7 +11,7 @@ export function Issuer() {
   const ordered = loans.find((loan) => loan.shareState !== "free");
   const other = ordered ? untouchedLoan(snapshot, ordered) : null;
   return (
-    <div className="app-pair">
+    <div className={loans.length === 0 ? "app-pair" : "app-stack"}>
       <div>
         {loans.length === 0 ? (
           <section className="app-card">
