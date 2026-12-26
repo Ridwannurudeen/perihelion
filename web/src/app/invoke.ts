@@ -6,7 +6,9 @@
  * - The signed envelope is saved before it is sent. While its result is
  *   unknown nothing else is sent: the next press, or the next page load, looks
  *   the old hash up first.
- * - An envelope that ran out unseen is replaced only by one with the same
+ * - Until its time limit the same envelope is offered to the network again
+ *   every few seconds. Once a ledger has passed the limit it can never land, and
+ *   a fresh one with a higher fee takes its place. The fresh one has the same
  *   sequence number, so the network can accept at most one of the two.
  * - A call that failed on chain is simulated again. The simulation either says
  *   why the contract refuses, or gives the fresh footprint that was missing.
@@ -37,20 +39,21 @@ import {
   SimulationFailureError,
   simulateWithRetry,
   StartConflictError,
+  VISITOR_FEE_MAX,
   type SimServerLike,
 } from "../sandbox/tx";
-import type { Address, FailureKind, HistoryEntry, Result } from "./chain-types";
+import type { Address, FailureKind, HistoryEntry, Progress, Result } from "./chain-types";
 import { APP_STORAGE_PREFIX, WalletError, type AppSigner } from "./signer";
 
-/** Fresh envelopes for one press: the first, and two after a surprise on chain. */
-const MAX_ENVELOPES = 3;
+/** One press sends at most a first envelope and three fresh ones. */
+const MAX_ENVELOPES = 4;
+/** Each fresh envelope bids this many times more to be taken up. */
+const FEE_STEP = 10n;
 const POLL_MS = 1000;
-/** Polls before the chain's clock is asked, and between two such questions. */
-const POLLS_PER_CLOCK_READ = 5;
+/** Every so many polls the chain's clock is read and the envelope offered again. */
+const POLLS_PER_CLOCK_READ = 4;
 const MAX_POLLS = 150;
 const MAX_MISSED_READS = 10;
-/** Kept past the envelope's limit, for a node that is a ledger behind. */
-const EXPIRY_MARGIN_SECONDS = 6;
 const BUSY_WAIT_MS = 2000;
 const MAX_SENT_ENTRIES = 100;
 /** The network's answers that mean this envelope is dead and a new one is fine. */
@@ -152,6 +155,7 @@ export class Sender {
   private readonly queues = new Map<Address, Promise<unknown>>();
   /** The newest ledger that holds one of our calls; a read from before it is old. */
   confirmedLedger = 0;
+  readonly listeners = new Set<(progress: Progress) => void>();
 
   constructor(deps: SenderDeps) {
     this.deps = deps;
@@ -178,7 +182,7 @@ export class Sender {
       this.confirmed(address, record, found.ledger ?? 0, null);
     } else if (
       found.status === "FAILED" ||
-      (await this.now()) >= record.maxTime + EXPIRY_MARGIN_SECONDS
+      (await this.now()) > record.maxTime
     ) {
       this.clear(address, record.hash);
     }
@@ -295,10 +299,12 @@ export class Sender {
       }
     }
     let plainMargins = false;
-    for (let envelope = 0; envelope < MAX_ENVELOPES; envelope += 1) {
+    let feeFactor = 1n;
+    for (let attempt = 1; attempt <= MAX_ENVELOPES; attempt += 1) {
       let record: SignedTransactionRecord;
       try {
-        const built = await this.build(signer, step, plainMargins);
+        this.tell({ phase: "preparing", attempt });
+        const built = await this.build(signer, step, plainMargins, feeFactor);
         if (ranOut && metaOf(ranOut)?.sequence !== built.sequence) {
           const landed = await this.landed(ranOut);
           if (landed !== "never") {
@@ -309,6 +315,7 @@ export class Sender {
           }
           ranOut = null;
         }
+        this.tell({ phase: "signing", attempt });
         const xdrText = await signer.sign(built.tx);
         record = {
           hash: hexFromBytes(built.tx.hash()),
@@ -341,11 +348,13 @@ export class Sender {
         };
       }
       lastHash = record.hash;
+      this.tell({ phase: "sent", attempt });
       const sent = await this.send(record);
       if (sent.status === "success") return this.finish(signer, step, record, sent);
       if (sent.status === "unknown") return unknown(record.hash);
       if (sent.status === "gone") {
         ranOut = record;
+        feeFactor *= FEE_STEP;
         continue;
       }
       this.clear(signer.address, record.hash);
@@ -360,13 +369,24 @@ export class Sender {
         }
       }
     }
-    if (ranOut) return unknown(ranOut.hash);
+    if (ranOut) {
+      return {
+        ok: false,
+        kind: "unknown-result",
+        hash: ranOut.hash,
+        detail: `The network did not take this up in ${MAX_ENVELOPES} tries. Nothing was sent twice.`,
+      };
+    }
     return {
       ok: false,
       kind: "refused",
       hash: lastHash,
       detail: `The network did not carry this out after ${MAX_ENVELOPES} tries. Try again.`,
     };
+  }
+
+  private tell(progress: Progress): void {
+    for (const listener of this.listeners) listener(progress);
   }
 
   private explainError<T>(error: unknown, step: Step<T>): Explained {
@@ -391,9 +411,11 @@ export class Sender {
     signer: AppSigner,
     step: Step<T>,
     plainMargins: boolean,
+    feeFactor: bigint,
   ): Promise<{ tx: Transaction; sequence: string; maxTime: number }> {
     const { server, networkPassphrase, rpcUrl, fetchImpl } = this.deps;
-    const inclusionFee = await inclusionFeeBidFor({ server, fetchImpl, rpcUrl });
+    const bid = (await inclusionFeeBidFor({ server, fetchImpl, rpcUrl })) * feeFactor;
+    const inclusionFee = bid < VISITOR_FEE_MAX ? bid : VISITOR_FEE_MAX;
     const feeMargin = DEFAULT_RESOURCE_FEE_MARGIN;
     // A node one ledger behind can refuse a good step, so a refusal is asked
     // for once more before it is believed.
@@ -486,9 +508,21 @@ export class Sender {
 
   private async isOver(record: SignedTransactionRecord): Promise<boolean> {
     try {
-      return (await this.now()) >= record.maxTime + EXPIRY_MARGIN_SECONDS;
+      return (await this.now()) > record.maxTime;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * The network can drop an envelope it had accepted. Offering the same one
+   * again cannot carry it out twice, and only its hash says how it went.
+   */
+  private async offerAgain(record: SignedTransactionRecord): Promise<void> {
+    try {
+      await this.deps.transport.send(record.xdr);
+    } catch {
+      // The next look at the hash decides.
     }
   }
 
@@ -510,7 +544,10 @@ export class Sender {
         missed += 1;
         if (missed >= MAX_MISSED_READS) return { status: "unknown" };
       }
-      if (poll % POLLS_PER_CLOCK_READ === 0) over = await this.isOver(record);
+      if (poll % POLLS_PER_CLOCK_READ === 0) {
+        over = await this.isOver(record);
+        if (!over) await this.offerAgain(record);
+      }
       await this.deps.sleep(POLL_MS);
     }
     return { status: "unknown" };
