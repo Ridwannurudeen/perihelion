@@ -3,6 +3,7 @@
 #
 #   MARKET=open  NETWORK=testnet bash scripts/open/check.sh
 #   MARKET=drill NETWORK=testnet bash scripts/open/check.sh
+#   MARKET=earn  NETWORK=testnet bash scripts/open/check.sh
 #
 # It uses no secret key and sends no transaction: every call is a simulation
 # from a public address, or a read. Exits 1 on any problem.
@@ -81,9 +82,10 @@ runs governor "$M_governor" "$(file_hash "$WASM_DIR/pool_governor.wasm")"
 runs controller "$M_controller" "$(file_hash "$WASM_DIR/issuer_controller.wasm")"
 runs pool "$M_pool" "$(file_hash "$OPEN_ROOT/blend-wasm/pool.wasm")"
 runs desk "$M_desk" "$(file_hash "$WASM_DIR/open_desk.wasm")"
-if [ "$PRICE_FEED" = drill ]; then feed=drill_oracle; else feed=sandbox_oracle; fi
+case "$PRICE_FEED" in drill) feed=drill_oracle ;; rising) feed=earn_oracle ;; *) feed=sandbox_oracle ;; esac
 runs "price feed" "$M_oracle" "$(file_hash "$WASM_DIR/$feed.wasm")"
 if [ "$MARKET" = drill ]; then runs "drill desk" "$M_drill" "$(file_hash "$WASM_DIR/drill_desk.wasm")"; fi
+if [ "$MARKET" = earn ]; then runs window "$M_window" "$(file_hash "$WASM_DIR/earn_window.wasm")"; fi
 for pair in "reserveQuote:reserve_quote" "coveredEscrow:covered_escrow"; do
   name=M_${pair%%:*}WasmHash
   if [ "${!name}" = "$(file_hash "$WASM_DIR/${pair#*:}.wasm")" ]; then ok "${pair%%:*} hash in the market file is the released one"; else fail "${pair%%:*} hash in the market file is ${!name}"; fi
@@ -92,6 +94,7 @@ done
 # --- who controls what
 reads "admin of the test shares" "$M_controller" "$M_share" admin
 reads "admin of the test dollars" "$M_desk" "$M_cash" admin
+if [ "$MARKET" = earn ]; then reads "admin of the plain test dollars" "$M_window" "$M_plain" admin; fi
 reads "admin of the pool" "$M_governor" "$M_pool" get_admin
 reads "cover may hold the shares" true "$M_share" authorized --id "$M_cover"
 
@@ -151,7 +154,14 @@ PY
 
 # --- prices
 reads "price decimals" 14 "$M_oracle" decimals
-for asset in cash note; do
+fixed_prices=(cash note)
+if [ "$PRICE_FEED" = rising ]; then
+  fixed_prices=(note)
+  if start=$(view "$M_oracle" start) && price=$(view "$M_oracle" lastprice --asset "{\"Stellar\":\"$M_cash\"}") &&
+    out=$(python3 "$OPEN_DIR/earn_price.py" check "$(tr -d '"\r\n ' <<<"$start")" "$price" 2>&1); then ok "$out"
+  else fail "the cash price is unreadable or not 1.00 plus 4% a year: ${out:-} $(tr '\n' ' ' <"$ERR" | tail -c 300)"; fi
+fi
+for asset in "${fixed_prices[@]}"; do
   id=M_$asset
   if ! price=$(view "$M_oracle" lastprice --asset "{\"Stellar\":\"${!id}\"}"); then fail "the $asset price could not be read"; continue; fi
   price=$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["price"] if d else "none")' <<<"$price")

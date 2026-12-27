@@ -12,7 +12,8 @@
 #   - after the account lock no setup key can sign.
 #
 # Keys, state and output live in a temporary directory. No other container, key
-# or state directory is touched. MARKET=drill tests the drill market.
+# or state directory is touched. MARKET=drill tests the drill market
+# and MARKET=earn the earning market.
 # OPEN_TEST_KEEP=1 leaves the network running and prints where the files are.
 set -euo pipefail
 

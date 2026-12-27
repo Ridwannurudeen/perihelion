@@ -4,6 +4,8 @@
 # MARKET=open   the practice market of the app; the price is fixed at 1.00
 # MARKET=drill  the auction drill market; a visitor can lower or stop the price
 #               of their own loan, inside one call at a time
+# MARKET=earn   the earning market; its test dollar rises 4% a year on the
+#               market's price feed, and a window pays plain test dollars for it
 #
 # Every market has its own keys, state directory and output files. This file
 # sends nothing and creates nothing.
@@ -17,26 +19,36 @@ MARKET=${MARKET:-open}
 case "$MARKET" in
   open) PRICE_FEED=fixed; MARKET_FILE=market.$NETWORK.json ;;
   drill) PRICE_FEED=drill; MARKET_FILE=market.drill.$NETWORK.json ;;
-  *) echo "MARKET must be open or drill (got '$MARKET')" >&2; exit 2 ;;
+  earn) PRICE_FEED=rising; MARKET_FILE=market.earn.$NETWORK.json ;;
+  *) echo "MARKET must be open, drill or earn (got '$MARKET')" >&2; exit 2 ;;
 esac
 
 OPEN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OPEN_ROOT=$(cd "$OPEN_DIR/../.." && pwd)
 SHARE_CODE=TESTSHARE
 CASH_CODE=TESTUSD
+RECORD_NAME=open
+LOCAL_PORT_DEFAULT=8071
+if [ "$MARKET" = earn ]; then
+  # The cash is the earning dollar. The plain one has the same issuer account.
+  CASH_CODE=TESTEARN
+  PLAIN_CODE=TESTUSD
+  RECORD_NAME=earn
+  LOCAL_PORT_DEFAULT=8073
+fi
 
 if [ "$NETWORK" = testnet ]; then
   KEY_PREFIX=perihelion-$MARKET
   OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$MARKET-state}
-  OPEN_RECORD=${OPEN_RECORD_OUT:-$OPEN_ROOT/deployments/open.json}
+  OPEN_RECORD=${OPEN_RECORD_OUT:-$OPEN_ROOT/deployments/$RECORD_NAME.json}
 else
   KEY_PREFIX=perihelion-$MARKET-local
   OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$MARKET-state/local}
   OPEN_RECORD=${OPEN_RECORD_OUT:-$OPEN_STATE/deployment.json}
   # Its own local network, apart from every other script's port and container.
-  export SBX_LOCAL_PORT=${SBX_LOCAL_PORT:-8071}
-  export SBX_LOCAL_NETWORK=${SBX_LOCAL_NETWORK:-open-local}
-  export SBX_LOCAL_CONTAINER=${SBX_LOCAL_CONTAINER:-perihelion-open-local}
+  export SBX_LOCAL_PORT=${SBX_LOCAL_PORT:-$LOCAL_PORT_DEFAULT}
+  export SBX_LOCAL_NETWORK=${SBX_LOCAL_NETWORK:-$RECORD_NAME-local}
+  export SBX_LOCAL_CONTAINER=${SBX_LOCAL_CONTAINER:-perihelion-$RECORD_NAME-local}
 fi
 OPEN_MARKET_FILE=${OPEN_MARKET_OUT:-$OPEN_ROOT/web/src/app/$MARKET_FILE}
 

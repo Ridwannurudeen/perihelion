@@ -62,6 +62,8 @@ verify:
 	$(STELLAR) contract build --locked --package sandbox-desk
 	$(STELLAR) contract build --locked --package sandbox-seat
 	$(STELLAR) contract build --locked --package sandbox-oracle
+	$(STELLAR) contract build --locked --package earn-oracle
+	$(STELLAR) contract build --locked --package earn-window
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
@@ -70,6 +72,8 @@ verify:
 	cmp $(WASM_DIR)/sandbox_desk.wasm sandbox-gates/testdata/sandbox_desk.wasm
 	cmp $(WASM_DIR)/sandbox_seat.wasm sandbox-gates/testdata/sandbox_seat.wasm
 	cmp $(WASM_DIR)/sandbox_oracle.wasm sandbox-gates/testdata/sandbox_oracle.wasm
+	cmp $(WASM_DIR)/earn_oracle.wasm sandbox-gates/testdata/earn_oracle.wasm
+	cmp $(WASM_DIR)/earn_window.wasm sandbox-gates/testdata/earn_window.wasm
 	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
 
 require-network:
