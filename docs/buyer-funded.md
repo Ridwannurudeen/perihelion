@@ -47,6 +47,17 @@ If the pool lacks cash at that moment, the debt is repaid and part of the buyer'
 
 `standby-escrow` holds one loan. `standby-factory` deploys the escrows and keeps the list that `issuer-controller` reads. `standby-desk` makes the calls of step 1 in one transaction. No existing contract was changed.
 
+### Check the test price source
+
+`scripts/standby/contracts/local_source.wasm` is a test price source: its admin sets the price. The local runs use it for every price, the testnet run only for the test token. Its source is in `scripts/standby/testdata/local_source/`. That crate is outside the workspace, so `make verify` does not build it. From the repository root, with `CARGO_TARGET_DIR` set:
+
+```bash
+build=$(mktemp -d)
+cp -r scripts/standby/testdata/local_source/. Cargo.lock rust-toolchain.toml "$build"
+(cd "$build" && stellar contract build)
+cmp "$CARGO_TARGET_DIR/wasm32v1-none/release/local_source.wasm" scripts/standby/contracts/local_source.wasm
+```
+
 ## Who gains and who loses
 
 USDC, before network fees. 1,000 shares, loan 700, buyer cash 805, guarantee 700, deposit 35, due in 30 days, one day of grace, seven days to deliver. Shares count at the stated price, 1.00 where none is given. In the price rows the borrower's figure leaves out its own market loss on the shares.

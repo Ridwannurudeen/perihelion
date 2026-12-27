@@ -115,7 +115,7 @@ It compares the testnet records in this repository with Stellar: amounts, partie
 ```bash
 export CARGO_TARGET_DIR="$HOME/perihelion-target"
 cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery   # both frozen loans
-make verify   # Blend's files and our builds match their recorded hashes
+make verify   # Blend's files match their recorded hashes; 20 of our contracts, rebuilt, match the committed files or hashes
 make test-core   # every test except the slow buyer-funded ones
 make test     # everything; the buyer-funded tests alone take 10 to 20 minutes
 ```

@@ -62,6 +62,12 @@ verify:
 	$(STELLAR) contract build --locked --package sandbox-desk
 	$(STELLAR) contract build --locked --package sandbox-seat
 	$(STELLAR) contract build --locked --package sandbox-oracle
+	$(STELLAR) contract build --locked --package open-desk
+	$(STELLAR) contract build --locked --package drill-desk
+	$(STELLAR) contract build --locked --package drill-oracle
+	$(STELLAR) contract build --locked --package standby-escrow
+	$(STELLAR) contract build --locked --package standby-factory
+	$(STELLAR) contract build --locked --package standby-desk
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
@@ -70,6 +76,23 @@ verify:
 	cmp $(WASM_DIR)/sandbox_desk.wasm sandbox-gates/testdata/sandbox_desk.wasm
 	cmp $(WASM_DIR)/sandbox_seat.wasm sandbox-gates/testdata/sandbox_seat.wasm
 	cmp $(WASM_DIR)/sandbox_oracle.wasm sandbox-gates/testdata/sandbox_oracle.wasm
+	cmp $(WASM_DIR)/open_desk.wasm sandbox-gates/testdata/open_desk.wasm
+	cmp $(WASM_DIR)/drill_desk.wasm sandbox-gates/testdata/drill_desk.wasm
+	cmp $(WASM_DIR)/drill_oracle.wasm sandbox-gates/testdata/drill_oracle.wasm
+	cmp $(WASM_DIR)/cover.wasm sandbox-gates/testdata/cover.wasm
+	cmp $(WASM_DIR)/covered_escrow.wasm sandbox-gates/testdata/covered_escrow.wasm
+	cmp $(WASM_DIR)/issuer_controller.wasm sandbox-gates/testdata/issuer_controller.wasm
+	cmp $(WASM_DIR)/note.wasm sandbox-gates/testdata/note.wasm
+	cmp $(WASM_DIR)/pool_governor.wasm sandbox-gates/testdata/pool_governor.wasm
+	cmp $(WASM_DIR)/reserve_quote.wasm sandbox-gates/testdata/reserve_quote.wasm
+	cmp $(WASM_DIR)/standby_escrow.wasm gates/testdata/standby_escrow.wasm
+	cmp $(WASM_DIR)/standby_factory.wasm gates/testdata/standby_factory.wasm
+	cmp $(WASM_DIR)/standby_desk.wasm gates/testdata/standby_desk.wasm
+	cmp $(WASM_DIR)/standby_escrow.wasm scripts/standby/contracts/standby_escrow.wasm
+	cmp $(WASM_DIR)/standby_factory.wasm scripts/standby/contracts/standby_factory.wasm
+	cmp $(WASM_DIR)/standby_desk.wasm scripts/standby/contracts/standby_desk.wasm
+	cmp $(WASM_DIR)/guarded_feed.wasm scripts/standby/contracts/guarded_feed.wasm
+	cmp $(WASM_DIR)/issuer_controller.wasm scripts/standby/contracts/issuer_controller.wasm
 	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
 
 require-network:
