@@ -22,7 +22,6 @@ import { hexFromBytes, submitSigned, type ChainClock, type SendTransport, type S
 import {
   TX_TIME_LIMIT_SECONDS,
   closeTimeSeconds,
-  inclusionFeeBidFor,
   looksLikeNetworkError,
   readFeeStats,
   chooseInclusionFee,
@@ -241,16 +240,18 @@ export function buildCreateSecondAccountTx(options: {
     .build();
 }
 
-export async function accountExistsOnHorizon(
-  horizonUrl: string,
+/** Asks the RPC server. Horizon answers 404 for a new account, which a browser logs as an error. */
+export async function accountOnNetwork(
+  server: Pick<SimServerLike, "getAccount">,
   address: string,
-  fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
-  const url = `${horizonUrl.replace(/\/$/, "")}/accounts/${encodeURIComponent(address)}`;
-  const response = await fetchImpl(url);
-  if (response.ok) return true;
-  if (response.status === 404) return false;
-  throw new Error(`Horizon answered HTTP ${response.status}.`);
+  try {
+    await server.getAccount(address);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Account not found")) return false;
+    throw error;
+  }
 }
 
 export type SecondAccountOutcome =

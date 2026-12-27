@@ -5,7 +5,7 @@
  */
 
 import { StrKey } from "@stellar/stellar-sdk";
-import { isLoopbackHost } from "../lib/loopback";
+import { isLoopbackHost } from "../lib/loopback.ts";
 
 export type SandboxNetwork = "local" | "testnet";
 

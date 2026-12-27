@@ -73,7 +73,8 @@ function MarketBox() {
   );
 }
 
-function HowItEnds({ form }: { form: BorrowForm }) {
+/** Without a loan that can be made, the same endings are told without amounts. */
+function HowItEnds({ form, possible }: { form: BorrowForm; possible: boolean }) {
   const loan = dollars(form.loan ?? 0n);
   const shares = shareCount(form.shares ?? 0n);
   return (
@@ -82,11 +83,15 @@ function HowItEnds({ form }: { form: BorrowForm }) {
       <dl>
         <div data-tone="good">
           <dt>{text.outcomes.repay}</dt>
-          <dd>{text.outcomes.repayText(loan, shares, dollars(form.shares ?? 0n))}</dd>
+          <dd>
+            {possible
+              ? text.outcomes.repayText(loan, shares, dollars(form.shares ?? 0n))
+              : text.outcomes.repayPlain}
+          </dd>
         </div>
         <div>
           <dt>{text.outcomes.default}</dt>
-          <dd>{text.outcomes.defaultText(loan)}</dd>
+          <dd>{possible ? text.outcomes.defaultText(loan) : text.outcomes.defaultPlain}</dd>
         </div>
         <div data-tone="cold">
           <dt>{text.outcomes.freeze}</dt>
@@ -141,6 +146,8 @@ export function Borrow() {
   const busyElsewhere = stage.live.length > 0 || stage.last !== null || stage.ask !== null;
   const form = borrowForm(input, snapshot, signedIn);
   const change = (part: Partial<typeof input>) => setBorrowInput({ ...input, ...part });
+  /** The terms of a loan that cannot be made are not worked out. */
+  const possible = form.problem === null || form.problem.field === "fee";
   const problemOn = (field: "loan" | "shares" | "fee") => (form.problem?.field === field ? form.problem : null);
 
   /** After a buyer withdrew or the time ran out: the same ask once more, or a new form. */
@@ -253,10 +260,10 @@ export function Borrow() {
               ) : null}
               <Rows
                 rows={[
-                  { label: text.termRows.locked, value: form.shares === null ? "" : money(form.shares) },
+                  { label: text.termRows.locked, value: form.shares === null || !possible ? "" : money(form.shares) },
                   ...(input.person
                     ? []
-                    : [{ label: text.termRows.fee, value: form.fee === null ? "" : money(form.fee) }]),
+                    : [{ label: text.termRows.fee, value: form.fee === null || !possible ? "" : money(form.fee) }]),
                   { label: text.termRows.interest, value: text.termRows.interestValue },
                   {
                     label: text.termRows.due,
@@ -287,7 +294,7 @@ export function Borrow() {
                 ) : null}
               </div>
             </form>
-            <HowItEnds form={form} />
+            <HowItEnds form={form} possible={possible} />
           </div>
         </>
       )}

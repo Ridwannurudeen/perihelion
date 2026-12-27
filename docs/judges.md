@@ -23,7 +23,7 @@ Open [the app](https://perihelion.gudman.xyz/app). Each step after the first is 
 
 ## With separate accounts, on record
 
-In the app one person can give every order. On 24 December separate test accounts of ours did it: the one playing the issuer [froze a loan's shares](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50), and once it was due an account with no part in the loan [closed it](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c). That account paid only the network fee.
+In the app one person can give every order. On 24 December separate test accounts of ours did it: the one playing the issuer [froze a loan's shares](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50), and once it was due an account with no part in the loan [closed it](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c). That account paid only the network fee. If Stellar Expert shows "not found", the same records are on Horizon, Stellar's public ledger service: [the freeze](https://horizon-testnet.stellar.org/transactions/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) and [the closing](https://horizon-testnet.stellar.org/transactions/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c). Any other hash works in the same address.
 
 ## What is different from other projects
 
@@ -46,6 +46,6 @@ In the app one person can give every order. On 24 December separate test account
 
 ## Check it yourself
 
-- **The records:** with Node 24, run `npm run check:public` in `keeper/`. It compares them with Stellar and prints one line per claim, in about two minutes.
+- **The records:** with Node 24, run `npm run check:public` in `keeper/`. It compares them with Stellar and prints one line per claim, in about two minutes. On 27 December 2026 it gave 32 passed and 0 failed. Testnet keeps full transactions for about 7 days, so later some lines may say `COULD NOT CHECK`; the saved receipts are in [`deployments/`](../deployments).
 - **The contract:** in [`covered-escrow`](../contracts/covered-escrow/src/lib.rs) read [`open`](../contracts/covered-escrow/src/lib.rs#L454), then [`settle`](../contracts/covered-escrow/src/lib.rs#L678). [Every rule with its tests](../SECURITY.md#invariants-and-the-tests-that-pin-them).
 - **The film:** [three minutes](https://youtu.be/N64U09xBCAU), with a live test on testnet.

@@ -21,6 +21,8 @@ export interface Notice {
   text: string;
   hash: string | null;
   detail: string | null;
+  /** There is no wallet here, so the message links to one. */
+  install?: boolean;
 }
 
 export interface Busy {
@@ -145,8 +147,16 @@ export function MarketProvider({
   const [search, setSearch] = useState(() => (typeof location === "undefined" ? "" : location.search));
   const [borrowInput, setBorrowInput] = useState(DEFAULT_BORROW);
   const [putAway, setPutAway] = useState<ReadonlySet<Address>>(savedPutAway);
+  /** A phone's visitor without an account pressed a tab, whose own part starts below the long intro. */
+  const [passIntro, setPassIntro] = useState(false);
   // Only borrowing needs nothing from the network first. Elsewhere an empty list would be untrue.
   const snapshot = read ?? (tab === "borrow" ? blank : null);
+  const shows = snapshot !== null;
+  useEffect(() => {
+    if (!passIntro || !shows) return;
+    document.querySelector(".app-title")!.scrollIntoView();
+    setPassIntro(false);
+  }, [passIntro, shows]);
   const readAt = useRef(0);
   const started = useRef(0);
   const shown = useRef(0);
@@ -264,9 +274,12 @@ export function MarketProvider({
                 text: failureText(result.kind, key, result.detail),
                 hash: result.hash,
                 detail: result.kind === "refused" ? result.detail : null,
+                install: result.kind === "wallet-missing",
               },
         );
       };
+      // Nothing was sent, so there is no new state to wait for.
+      if (!result.ok && key === "connect") end();
       await refresh(end);
       end();
       return result.ok;
@@ -309,6 +322,7 @@ export function MarketProvider({
         setTab(to);
         setNotice(null);
         window.scrollTo({ top: 0 });
+        setPassIntro(innerWidth <= 760 && (chain.kind === null || snapshot.account === null));
       },
       invited: new URLSearchParams(search).get("ask"),
       borrowInput,

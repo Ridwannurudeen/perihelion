@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  Address as ScAddress,
   Asset,
   Keypair,
   nativeToScVal,

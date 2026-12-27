@@ -8,6 +8,8 @@ export const LEAD =
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";
+export const LOOKING_FOR_WALLET = "Looking for your wallet. If it opens, approve there.";
+export const INSTALL_WALLET = "Get Varial";
 export const START_STEPS = {
   1: "1 of 2: making your test account",
   2: "2 of 2: sending you test money",
@@ -46,7 +48,6 @@ export const FORGET_TEST_SURE = "Leave it for good? Its loans stay on the networ
 export const FORGET_YES = "Yes, leave it";
 export const FORGET_NO = "Keep it";
 export const DISCONNECT = "Disconnect the wallet";
-export const NO_MONEY = "This account has no test money yet.";
 
 export const EXAMPLE_CAPTION = "An example: a loan of 800.00 after the fund freezes its shares";
 /** What is going on right now, or nothing when it is quiet. */
@@ -129,9 +130,13 @@ export const outcomes = {
   repay: "You repay",
   repayText: (debt: string, shares: string, locked: string) =>
     `You pay back ${debt} plus a little interest. Your ${shares} shares return. The buyer's ${locked} was never needed.`,
+  repayPlain:
+    "You pay back what you borrowed plus a little interest. Your shares return. The buyer's cash was never needed.",
   default: "You do not repay",
   defaultText: (loan: string) =>
     `The locked cash pays the lenders. You keep the ${loan}, and the buyer gets your shares.`,
+  defaultPlain:
+    "The locked cash pays the lenders. You keep what you borrowed, and the buyer gets your shares.",
   freeze: "The fund freezes the shares",
   freezeText: "Nobody can sell them. The locked cash still pays the lenders. You can try this on your loan.",
 } as const;
@@ -420,6 +425,12 @@ export const back = {
     { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. For that you get ${shares} shares, priced at ${shares}, and the rest of your cash back.` },
     { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
     { when: "The fund takes them back", what: `You lose about ${loan}. This is the risk to weigh against the fee and the cheaper shares.` },
+  ],
+  risksPlain: [
+    { when: "The borrower repays", what: "You get your cash back and keep the fee." },
+    { when: "The borrower does not", what: "Your cash pays the lenders. For that you get the shares, and the rest of your cash back." },
+    { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
+    { when: "The fund takes them back", what: "You lose what the lenders are paid. This is the risk to weigh against the fee and the cheaper shares." },
   ],
   lockLeast: (min: string) => `Lock at least ${min}.`,
   lockMost: (max: string) => `Lock ${max} at most.`,

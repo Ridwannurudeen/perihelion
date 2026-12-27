@@ -62,8 +62,6 @@ export interface Position {
   debtShares: bigint;
 }
 
-const contractAddress = (id: unknown): string => StrKey.encodeContract(Buffer.from(id as ArrayLike<number>));
-
 /** A receipt's time as unix seconds: older receipts hold those, newer ones an ISO time. */
 export function receiptSeconds(createdAt: string): number {
   return /^\d+$/.test(createdAt) ? Number(createdAt) : Math.floor(Date.parse(createdAt) / 1000);

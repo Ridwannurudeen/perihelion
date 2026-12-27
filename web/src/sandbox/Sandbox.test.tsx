@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import Sandbox, { formatDollars, yesNo } from "./Sandbox";
 import * as borrowerCopy from "./borrower-copy";
 import * as copy from "./copy";
-import { networkName } from "./copy";
 
 function allCopyStrings(): string[] {
   const values: string[] = [];

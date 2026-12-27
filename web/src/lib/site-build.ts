@@ -3,12 +3,12 @@
  * tested without writing deployment files.
  */
 
-import { parseDeploymentText, type Deployment } from "./deployment";
-import { parseEarnLoans } from "./earn-loans";
-import { parseEvidence } from "./evidence";
-import { CLOCK_SKEW_MS, parseLoanEvidence } from "./loan-evidence";
-import { parseTitleHistory } from "./title";
-import { parseMarketConfig, type MarketConfig } from "../sandbox/market";
+import { parseDeploymentText, type Deployment } from "./deployment.ts";
+import { parseEarnLoans } from "./earn-loans.ts";
+import { parseEvidence } from "./evidence.ts";
+import { CLOCK_SKEW_MS, parseLoanEvidence } from "./loan-evidence.ts";
+import { parseTitleHistory } from "./title.ts";
+import { parseMarketConfig, type MarketConfig } from "../sandbox/market.ts";
 
 export function parseReleaseBuildFlag(value: string | undefined): boolean {
   const trimmed = value?.trim() ?? "";

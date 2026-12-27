@@ -377,7 +377,7 @@ test("buttons say what is happening", async ({ page }) => {
   await expect(page.getByRole("button", { name: "2 of 2: opening both loans" })).toBeVisible();
   await press(page, "Freeze the shares");
   await expect(
-    page.getByRole("button", { name: "Freezing, about 10 seconds..." }),
+    page.getByRole("button", { name: "Freezing, 5 to 30 seconds..." }),
   ).toBeVisible();
 });
 

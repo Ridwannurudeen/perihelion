@@ -1,5 +1,46 @@
 # Perihelion web app
 
+The site at https://perihelion.gudman.xyz: the pages that explain the loan, and
+the app that runs it on Stellar's public testnet with test money.
+
+| Address | What it is | Code |
+|---|---|---|
+| `/` and the pages in its footer | The story, the market, the security rules | `src/Landing.tsx`, `src/pages/` |
+| `/app` | The app: borrow, lend, back a loan, play the issuer, run the auction drill | `src/app/` |
+| `/try` | Our loan beside one whose buyer pays only when it gets the shares | `src/sandbox/` |
+| `/app?loan=frozen` | Our recorded loans, step by step | `src/LoanEvidence.tsx` |
+| `/app?view=console` | The older console for our own market | `src/App.tsx` |
+
+Tests sit beside the code they test; browser tests are in `e2e/`. `npm ci`
+prints one deprecation notice for `@stellar/freighter-api`, because Freighter is
+now called Varial. The pinned version is the one we test with.
+
+## Run it (Node 24)
+
+```bash
+cd web
+npm ci
+npm run dev        # http://localhost:5173
+npm test           # vitest
+npm run typecheck  # tsc --noEmit, then no unused names
+npm run build      # tsc --noEmit && vite build
+```
+
+Release builds require the approved public origin:
+
+```bash
+RELEASE_BUILD=1 SITE_URL=https://your-public-origin.example npm run build
+```
+
+A release build fails without `SITE_URL`/`CF_PAGES_URL`, rejects loopback or
+non-https origins, and emits per-route HTML with canonical URLs, `og:image`
+share SVGs, `sitemap.xml`, `robots.txt` and the deployment JSON. A plain
+`npm run build` never embeds loopback URLs; it omits absolute canonical/sitemap
+metadata with a warning. Set `SITE_REPO_URL` to a public https repository URL
+to turn on the footer source link.
+
+## Older console and preview
+
 A Stellar app for the Perihelion covered-loan story that runs against **testnet
 or a local Stellar network**. It reads every contract id from the deployment
 file this build uses: `deployments/fresh.json` when it exists,
@@ -18,7 +59,7 @@ deployment, reserve, NOTE metadata and oracle detail inside one closed
 The older pool cannot run a covered loan: its price feed has 7 decimals and it
 lists the raw shares.
 The [covered market](../docs/testnet/covered-market.md) is a separate pool, live
-on public testnet since 23 December 2026. Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
+on public testnet since 23 December 2026. Covered loans have run on it, among them one repaid, one closed after a liquidation auction, one frozen and one taken back.
 
 No mock balances or placeholder contract ids ship in the app. Until a
 deployment file exists the app shows a clear **not deployed yet** state.
@@ -28,7 +69,7 @@ and asks the live testnet contracts one no-wallet question: whether a stranger
 can move the loan receipt. The second question, a share-delivery verdict, is in
 the console's share-delivery tab. The `/status#trace` **Trace a loan**
 table shows Loan A and Loan B side by side, driven only by the generated
-`deployments/evidence.json` read at build time. Until that file exists every
+`deployments/evidence.json` read at build time. We do not publish that file, so on the live site every
 observed result is pending; no dates, values or transaction links are invented.
 The home page switches its “What is real today” text from the same evidence.
 `/app` is the app (`src/app/`) when the build has its market file: a visitor
@@ -46,32 +87,6 @@ approvals, buyer and borrower signatures, escrow approval, draw and exit) and
 the 20/20/17 demonstration preset.
 
 The console header has a Connect wallet control: it connects Freighter for the active role in the console, or in preview mode shows the connected address's live XLM, GATED, USDC and NOTE reads with Friendbot funding and no contract transactions.
-
-## Run it (Node 24)
-
-```bash
-cd web
-npm ci
-npm run dev        # http://localhost:5173
-npm test           # vitest
-npm run typecheck  # tsc --noEmit
-npm run build      # tsc --noEmit && vite build
-```
-
-The live site is https://perihelion.gudman.xyz.
-
-Release builds require the approved public origin:
-
-```bash
-RELEASE_BUILD=1 SITE_URL=https://your-public-origin.example npm run build
-```
-
-A release build fails without `SITE_URL`/`CF_PAGES_URL`, rejects loopback or
-non-https origins, and emits per-route HTML with canonical URLs, `og:image`
-share SVGs, `sitemap.xml`, `robots.txt` and the deployment JSON. A plain
-`npm run build` never embeds loopback URLs; it omits absolute canonical/sitemap
-metadata with a warning. Set `SITE_REPO_URL` to a public https repository URL
-to turn on the footer source link.
 
 ## Deploy and server requirements
 

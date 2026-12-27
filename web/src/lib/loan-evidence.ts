@@ -238,7 +238,7 @@ export const LOAN_ENDINGS: readonly LoanEnding[] = [
 
 export const ENDING_LABELS: Record<LoanEnding, string> = {
   repaid: "Repaid",
-  liquidated: "Liquidated",
+  liquidated: "Auctioned",
   frozen: "Frozen",
   clawback: "Taken back",
 };
@@ -1011,7 +1011,7 @@ function validateLoan(
     if (item.unit !== FACT_UNITS[id]) {
       fail(`${label}.facts.${id} must use unit ${FACT_UNITS[id]}`);
     }
-    const amount = parseAmount(item.amount, `${label}.facts.${id}.amount`);
+    parseAmount(item.amount, `${label}.facts.${id}.amount`);
     facts.push({ id, label: factLabel, amount: String(item.amount), unit: item.unit as TokenUnit });
   }
   for (const id of FACT_IDS) {

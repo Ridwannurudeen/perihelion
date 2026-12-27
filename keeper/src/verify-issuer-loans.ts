@@ -120,8 +120,6 @@ interface IssuerStoryContext {
   decodeSource: (envelopeXdr: string, networkPassphrase: string) => string | null;
 }
 
-const SCALAR_12 = 10n ** 12n;
-
 function booleanValue(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }

@@ -8,14 +8,14 @@ The borrower can close the loan from that cash at any time. Once the loan is due
 
 **Try it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares are still frozen.
 
-**Judges: [the whole entry on one screen](docs/judges.md).**
+**Judges: [the whole entry on one screen](docs/judges.md).** Reading the code? Start with [the four product contracts](#the-contracts), about 2,200 lines.
 
 | If the borrower does not pay and the issuer | Buyer pays only when it gets the shares | Buyer pays first: Perihelion |
 |---|---|---|
 | **freezes the shares** | The lender waits ([try it](https://perihelion.gudman.xyz/try)) | The lender is paid from the locked cash once the loan is due. The buyer waits |
 | **takes the shares back** | The lender can lose | The lender is paid from the locked cash once the loan is due. The buyer loses |
 
-**It is also on record, with separate accounts.** Our test account playing the issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and another of our test accounts [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash [locked before it began](https://stellar.expert/explorer/testnet/tx/e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f). The same test issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares, and that loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7), at its buyer's loss.
+**It is also on record, with separate accounts.** Our test account playing the issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and another of our test accounts [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash [locked before it began](https://stellar.expert/explorer/testnet/tx/e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f). The same test issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares, and that loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7), at its buyer's loss. If Stellar Expert shows "not found", the same records are on Horizon, Stellar's public ledger service: [the freeze](https://horizon-testnet.stellar.org/transactions/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) and [the closing](https://horizon-testnet.stellar.org/transactions/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c). Any other hash works in the same address.
 
 <img src="docs/images/frozen-loan.png" width="680" alt="A practice loan in the app after a freeze: the 1,000 shares cannot be sold, the 1,000 test dollars locked before the loan can still pay, and the lenders are owed 800 test dollars">
 
@@ -93,6 +93,16 @@ Four contracts are the product. The [optional parts](docs/reference.md#contracts
 - [`note`](contracts/note/src/lib.rs) is that receipt. Blend takes it as collateral, never the shares.
 - [`pool-governor`](contracts/pool-governor/src/lib.rs) is the pool's admin. Its owner cannot push a live loan into liquidation through settings.
 
+The other folders in `contracts/`:
+
+| Folders | What they are for |
+|---|---|
+| `reserve-quote`, `issuer-controller` | Optional: pay the buyer a fee, and let the issuer's approvals run through a contract |
+| `open-desk`, `drill-desk`, `drill-oracle`, `sandbox-desk`, `sandbox-seat`, `sandbox-oracle` | Demo only: they run the app and the comparison page |
+| `standby-desk`, `standby-escrow`, `standby-factory`, `guarded-feed` | A separate experiment: [buyer-funded loans](docs/buyer-funded.md) and their price feed |
+| `dealer-exit`, `dealer-holder`, `valuation-guard`, `title-desk`, `title-escrow` | Other experiments; no covered loan uses them |
+| `loan-escrow`, `cover-standin` | For tests; the first is also the comparison loan |
+
 ### A short tour of `covered-escrow`
 
 [`open`](contracts/covered-escrow/src/lib.rs#L454) needs the borrower's and the buyer's signatures for the exact amounts, and refuses a loan larger than the locked cash. It then takes the shares, posts NOTE to Blend and sends the USDC to the borrower.
@@ -108,7 +118,7 @@ cd keeper
 npm run check:public
 ```
 
-It compares the testnet records in this repository with Stellar: amounts, parties, steps and times. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer. The buyer-funded loans have [their own check](docs/buyer-funded.md).
+It compares the testnet records in this repository with Stellar: amounts, parties, steps and times. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer. On 27 December 2026 it gave 32 passed and 0 failed. Testnet keeps full transactions for about 7 days, so later some lines may say `COULD NOT CHECK`; the saved receipts are in [`deployments/`](deployments). The buyer-funded loans have [their own check](docs/buyer-funded.md).
 
 **The contracts.** Only these need Linux: the records check above and the web app below run anywhere with Node 24. Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
 
@@ -130,7 +140,7 @@ npm run dev   # then open http://localhost:5173
 
 Its buttons send real testnet transactions, like the live site's.
 
-[All commands](docs/reference.md#commands).
+[All commands, and what `make verify` leaves out](docs/reference.md#commands).
 
 ## Limits
 

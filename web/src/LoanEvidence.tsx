@@ -26,11 +26,9 @@ import {
   type LoanEnding,
   type LoanEvidenceFile,
   type LoanEvidenceRecord,
-  type LoanFact,
   type NetLine,
   type PartyKey,
   type QuoteLoanCloser,
-  type StepKind,
   type TokenUnit,
 } from "./lib/loan-evidence";
 import { sandboxAvailable } from "./lib/site-features";
@@ -109,12 +107,13 @@ const MONTHS = [
 
 type LoanTab = LoanEnding | "paid";
 
-function parseTab(value: string | null | undefined, hasPaid: boolean): LoanTab {
+/** The loan an address names, or null when there is none of that name. */
+function parseTab(value: string | null | undefined, hasPaid: boolean): LoanTab | null {
   if (value === "paid" && hasPaid) return "paid";
   if (value && (LOAN_ENDINGS as readonly string[]).includes(value)) {
     return value as LoanEnding;
   }
-  return "frozen";
+  return null;
 }
 
 function shortHash(hash: string): string {
@@ -972,14 +971,14 @@ export default function LoanEvidencePage({
       : typeof window === "undefined"
         ? null
         : window.location.search;
-  const selected = parseTab(
+  const asked =
     initialLoan !== undefined
       ? initialLoan
       : search
         ? new URLSearchParams(search).get("loan")
-        : null,
-    view.evidence?.quoteLoans != null,
-  );
+        : null;
+  const known = parseTab(asked, view.evidence?.quoteLoans != null);
+  const selected = known ?? "frozen";
   const header = (
     <header className="site-header loan-evidence-header">
       <div className="header-inner">
@@ -1132,6 +1131,11 @@ export default function LoanEvidencePage({
         <div className="loan-disclosure" role="note">
           {networkNote}
         </div>
+        {asked && !known ? (
+          <p className="loan-outcome-note" role="status">
+            We have no loan of that name. This is the frozen one.
+          </p>
+        ) : null}
         <nav className="loan-tabs" aria-label="Loan endings">
           {tabs.map(([tab, label]) => (
             <a

@@ -382,6 +382,42 @@ export default function Landing({
         marketFile={marketFile}
       />
 
+      <section className="chapter compact" id="plain-blend">
+        <h2>What is different from plain Blend?</h2>
+        <div>
+          <p>
+            Plain Blend with the same cash locked can also be repaid in a
+            freeze. Ours differs in three ways, on Blend&apos;s unchanged code.
+          </p>
+          <dl className="deal">
+            <div>
+              <dt>Shares stay out</dt>
+              <dd>
+                The shares never enter the pool. Each loan&apos;s own contract
+                holds them.
+              </dd>
+            </div>
+            <div>
+              <dt>No pool approval</dt>
+              <dd>
+                The issuer approves our cover contract, each loan&apos;s contract
+                and anyone receiving shares, never the pool.
+              </dd>
+            </div>
+            <div>
+              <dt>Other loans left alone</dt>
+              <dd>
+                A take-back from one open loan leaves other open loans alone.
+                Bidders who won shares in liquidations do share losses.
+              </dd>
+            </div>
+          </dl>
+          <p>
+            <a href="/security#measured">What our tests measured</a>
+          </p>
+        </div>
+      </section>
+
       <section className="chapter compact" id="buyer">
         <h2>Why would a buyer lock cash?</h2>
         <div>

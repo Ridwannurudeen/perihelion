@@ -84,6 +84,7 @@ import {
   CLOSE_ONE_BUTTON,
   CLOSE_ONE_LINK,
   SEE_WHO_PAID_BUTTON,
+  WHO_PAID_SHOWN,
   HOW_IT_WORKS_LINK,
   HOW_IT_WORKS_HREF,
   RESULT_REFUSED,
@@ -161,6 +162,7 @@ import {
   closerWaitText,
   recordLaterText,
   BUSY_TEXT,
+  STEP_RANGE,
   dueText,
   dueTextFor,
   boardText,
@@ -359,6 +361,13 @@ function FaucetPanel(props: {
   );
 }
 
+/** What a pressed button is doing, and for how many seconds once it takes a while. */
+function Doing({ step, now }: { step: BusyStep; now: number }) {
+  const [since] = useState(() => Date.now());
+  const seconds = Math.floor((now - since) / 1000);
+  return seconds < 5 ? BUSY_TEXT[step] : BUSY_TEXT[step].replace(STEP_RANGE, `${seconds} s so far`);
+}
+
 /** The step costs more than the network or this account can carry. */
 function CostPanel(props: {
   market: MarketConfig;
@@ -459,11 +468,7 @@ export default function Sandbox({ face = "issuer" }: { face?: Face }) {
 
   if (closeMode) {
     return (
-      <CloserPage
-        market={market}
-        network={network}
-        escrow={closeEscrow}
-      />
+      <CloserPage market={market} escrow={closeEscrow} />
     );
   }
 
@@ -1236,7 +1241,6 @@ function MainPage(props: {
   const hasLoan = seat !== null;
   const cannotStart = busy !== null || faucetIssue !== null || savedLoan !== null;
   const dueNow = liveDueIn !== null && liveDueIn <= 0;
-  const oneLoan = takenBack;
   /** Saved keys were found, but the chain has not said yet what they hold. */
   const unread = resumable && snapshot === null;
   const notStarted = (line: string) =>
@@ -1554,12 +1558,13 @@ function MainPage(props: {
               >
                 {START_AGAIN}
               </button>
-              {/* Hidden, not removed: a second click must not land on another control. */}
-              {closedUnread ? null : (
+              {/* The note keeps the button's place: a second click must not land on another control. */}
+              {closedUnread ? null : showWhoPaid ? (
+                <span className="sandbox-shown">{WHO_PAID_SHOWN}</span>
+              ) : (
                 <button
                   type="button"
                   className="sandbox-button"
-                  style={{ visibility: showWhoPaid ? "hidden" : undefined }}
                   onClick={() => setShowWhoPaid(true)}
                 >
                   {SEE_WHO_PAID_BUTTON}
@@ -1579,7 +1584,7 @@ function MainPage(props: {
                   onClick={() => void handleIssuer("freeze")}
                 >
                   {busy === "freeze" || busy === "take_back"
-                    ? BUSY_TEXT[busy]
+                    ? <Doing step={busy} now={nowMs} />
                     : FREEZE_BUTTON}
                 </button>
               ) : (
@@ -1590,7 +1595,7 @@ function MainPage(props: {
                   onClick={() => void handleCloseBoth()}
                 >
                   {busy === "close" || busy === "close_due"
-                    ? BUSY_TEXT[busy]
+                    ? <Doing step={busy} now={nowMs} />
                     : takenBack
                       ? CLOSE_ONE_BUTTON
                       : CLOSE_BOTH_BUTTON}
@@ -1736,7 +1741,7 @@ function MainPage(props: {
                 disabled={busy !== null}
                 onClick={() => void handleCollect()}
               >
-                {busy === "collect" ? BUSY_TEXT.collect : PAY_BUYER_BUTTON}
+                {busy === "collect" ? <Doing step="collect" now={nowMs} /> : PAY_BUYER_BUTTON}
               </button>
             ) : null}
             {!takenBack &&
@@ -1750,7 +1755,7 @@ function MainPage(props: {
                 onClick={() => void handleLiftFreeze()}
               >
                 {busy === "lift"
-                  ? BUSY_TEXT.lift
+                  ? <Doing step="lift" now={nowMs} />
                   : frozen
                     ? LIFT_FREEZE_BUTTON
                     : "Collect the buyer's shares"}
@@ -2060,14 +2065,11 @@ function MainPage(props: {
 
 function CloserPage(props: {
   market: MarketConfig;
-  network: SandboxNetwork;
   escrow: string | null;
 }) {
-  const { market, network, escrow } = props;
+  const { market, escrow } = props;
   const [read, setRead] = useState<EscrowReadResult | null>(null);
   const [snapshotAt, setSnapshotAt] = useState(0);
-  /** When a step of this run may have been sent without this page seeing it land. */
-  const [unsureSince, setUnsureSince] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -2335,7 +2337,7 @@ function CloserPage(props: {
                     onClick={() => void handleClose()}
                   >
                     {busy
-                      ? BUSY_TEXT.close_due
+                      ? <Doing step="close_due" now={nowMs} />
                       : dueIn !== null && dueIn > 0
                         ? closerWaitText(dueIn)
                         : CLOSE_THIS_LOAN_BUTTON}

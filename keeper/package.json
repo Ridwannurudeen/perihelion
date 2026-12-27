@@ -6,7 +6,7 @@
   "description": "Perihelion keeper: discovers covered loans and calls permissionless safety actions.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && node ../scripts/unused.mjs",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "once": "npm run build --silent && node dist/cli.js once",

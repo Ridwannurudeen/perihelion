@@ -1,6 +1,6 @@
 import type { Delivery, Outcome } from "../contracts/title-desk";
 import type { NetworkName } from "./deployment";
-import { formatInteger, formatUnits, shortAddress } from "./format";
+import { formatInteger, formatUnits, shortAddress } from "./format.ts";
 import type {
   OutcomeRecord,
   StoredTitleDelivery,

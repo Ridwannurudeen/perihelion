@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node ../scripts/unused.mjs",
     "test": "vitest run",
     "e2e": "playwright test",
     "share-images": "node scripts/share-images.ts"

@@ -50,6 +50,8 @@ export function Back() {
   const [allDue, setAllDue] = useState(false);
   const stage = backStage(snapshot, putAway);
   const form = backForm(amount, term, snapshot, signedIn);
+  /** The terms of a loan that cannot be made are not worked out. */
+  const possible = form.problem === null;
   const asks = [...stage.asks].sort((a, b) => Number(b.borrower === invited) - Number(a.borrower === invited));
   const inviteGone =
     invited !== null &&
@@ -123,11 +125,11 @@ export function Back() {
             />
             <Rows
               rows={[
-                { label: text.back.programBorrows, value: form.loan === null ? "" : money(form.loan) },
-                { label: text.back.fee, value: form.fee === null ? "" : money(form.fee) },
+                { label: text.back.programBorrows, value: form.loan === null || !possible ? "" : money(form.loan) },
+                { label: text.back.fee, value: form.fee === null || !possible ? "" : money(form.fee) },
               ]}
             />
-            {form.fee === null || !form.amount ? null : (
+            {form.fee === null || !form.amount || !possible ? null : (
               <p className="app-small">{yearlyFee(form.fee, form.amount, term)}</p>
             )}
             <div className="app-actions">
@@ -145,19 +147,20 @@ export function Back() {
           <section className="app-side app-ends" aria-labelledby="risks">
             <h2 id="risks">{text.back.risk}</h2>
             <dl>
-              {text.back
-                .risks(
-                  dollars(form.amount ?? 0n),
-                  dollars(form.loan ?? 0n),
-                  shareCount(form.amount ?? 0n),
-                  dollars(form.fee ?? 0n),
-                )
-                .map(({ when, what }) => (
-                  <div key={when}>
-                    <dt>{when}</dt>
-                    <dd>{what}</dd>
-                  </div>
-                ))}
+              {(possible
+                ? text.back.risks(
+                    dollars(form.amount ?? 0n),
+                    dollars(form.loan ?? 0n),
+                    shareCount(form.amount ?? 0n),
+                    dollars(form.fee ?? 0n),
+                  )
+                : text.back.risksPlain
+              ).map(({ when, what }) => (
+                <div key={when}>
+                  <dt>{when}</dt>
+                  <dd>{what}</dd>
+                </div>
+              ))}
             </dl>
             <p className="app-small">
               {text.back.waits} <a href="/economics#earning-cash">{text.back.waitsLink}</a>

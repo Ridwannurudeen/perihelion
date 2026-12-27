@@ -8,7 +8,7 @@
  * valid: Loan B runs for most of a day longer.
  */
 
-import { isValidContract, isValidEd25519PublicKey } from "./strkey";
+import { isValidContract, isValidEd25519PublicKey } from "./strkey.ts";
 
 /** Amounts are in units of 0.0000001. */
 export interface EarnStep {
