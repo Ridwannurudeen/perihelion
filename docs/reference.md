@@ -200,7 +200,7 @@ make clean-clone
 
 `make verify` checks the pinned Blend hashes, rebuilds the covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller and reserve-quote wasm and compares the covered-escrow, title-escrow and dealer-holder artifacts with their fixtures; it then runs `scripts/verify-release.py` against `deployments/release.json`. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace, and then the slow gate tests for buyer-funded loans. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
-There are 374 gate tests and 92 contract unit tests, counted from `#[test]` in the source. All 374 gate tests passed in a full run on 26 December 2026. No test log is stored in the repository. 67 of the gate tests, in `gates/src/standby.rs`, are for the [buyer-funded loans](buyer-funded.md) and take 10 to 20 minutes; `make test-standby` runs only them and `make test-core` runs everything else. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+There are 380 gate tests and 92 contract unit tests, counted from `#[test]` in the source. All 380 gate tests passed in a full run on 27 December 2026. No test log is stored in the repository. 67 of the gate tests, in `gates/src/standby.rs`, are for the [buyer-funded loans](buyer-funded.md) and take 10 to 20 minutes; `make test-standby` runs only them and `make test-core` runs everything else. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
 The demo contracts have their own tests, counted separately and run against the same Blend files with `cargo test -p sandbox-gates`:
 
@@ -389,6 +389,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── judges.md                   one-screen guide for a judge
 │   ├── submission.md               submission text
 │   ├── loan-evidence.md            format of the site's loan evidence file
+│   ├── yield-cash.md               locked cash that earns while it waits: local test and limits
 │   ├── price-feed.md               the guarded price feed, one public testnet run
 │   ├── price-panel-format.md       format of the price panel's data
 │   ├── quote-loans-format.md       format of the paid loans' data
@@ -414,6 +415,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── src/quotes.rs               17 reserve-quote tests
 │   ├── src/standby.rs              67 buyer-funded loan tests (slow)
 │   ├── src/valuation.rs            32 valuation-guard tests
+│   ├── src/yield_cash.rs           6 tests of locked cash that is a vault share
 │   ├── src/lib.rs, fixture.rs, blend.rs
 │   └── testdata/covered_escrow.wasm  built escrow wasm loaded by fixture.rs
 ├── sandbox-gates/                  tests of the demo contracts, with the builds the scripts deploy

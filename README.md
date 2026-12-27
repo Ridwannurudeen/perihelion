@@ -42,7 +42,7 @@ The app's [practice markets](docs/reference.md#the-practice-markets) put three s
 
 ## What the tests show
 
-These are local tests. The 374-test suite runs against Blend's own contract files.
+These are local tests. The 380-test suite runs against Blend's own contract files.
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
