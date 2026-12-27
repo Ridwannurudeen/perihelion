@@ -1,4 +1,3 @@
-import { useLayoutEffect, useRef, useState } from "react";
 import { embeddedEvidence, parseEvidence } from "./lib/evidence";
 import {
   embeddedLoanEvidence,
@@ -17,181 +16,89 @@ import {
   sandboxAvailable as embeddedSandboxAvailable,
   sandboxPath,
 } from "./lib/site-features";
-import { ms, position, track } from "./motion";
 import LiveProof from "./LiveProof";
-import { LoanProof, neighbourRepayment } from "./components/LoanProof";
+import { LoanProof } from "./components/LoanProof";
 import { PriceHome } from "./components/PricePanel";
 import { priceHomeReady } from "./lib/price-copy";
 import { embeddedPricePanel } from "./lib/price-panel";
 import { embeddedRunLoans, type RunLoans } from "./lib/run-loans";
 
-function Orbit() {
-  const stage = useRef<HTMLDivElement>(null);
-  const planet = useRef<SVGGElement>(null);
-  const [paused, setPaused] = useState(false);
-  const elapsed = useRef(0);
+const STEPS = [
+  {
+    kind: "open",
+    text: "1. A buyer locks cash. Then the loan opens.",
+    labels: ["Shares held", "Cash locked", "Lender lends"],
+  },
+  {
+    kind: "frozen",
+    text: "2. The fund company freezes or takes back the shares.",
+    labels: ["Frozen or gone", "Cash locked", "Lender owed"],
+  },
+  {
+    kind: "repaid",
+    text: "3. Loan due: locked cash repays the lender. Frozen: the buyer waits. Taken back: the buyer loses.",
+    labels: ["Frozen or gone", "Cash paid", "Lender repaid"],
+  },
+] as const;
 
-  useLayoutEffect(() => {
-    const scene = stage.current!;
-    const body = planet.current!;
-    const carrier = body.firstElementChild!;
-    const crescent = body.querySelector("path")!;
-    const preference = matchMedia("(prefers-reduced-motion: reduce)");
-    let visible = false;
-    let frame = 0;
-    let previous: number | undefined;
-    let behind = body.hasAttribute("mask");
-    function paint() {
-      const { x, y } = position(elapsed.current);
-      const farSide = y < 0;
-      if (behind !== farSide) {
-        behind = farSide;
-        if (behind) body.setAttribute("mask", "url(#eclipse)");
-        else body.removeAttribute("mask");
-      }
-      const angle = (Math.atan2(y, x) * 180) / Math.PI + 23;
-      carrier.setAttribute("transform", `translate(${320 + x} ${270 + y})`);
-      crescent.setAttribute("transform", `rotate(${angle})`);
-    }
-    function tick(now: number) {
-      elapsed.current = (elapsed.current + now - (previous ?? now)) % ms.period;
-      previous = now;
-      paint();
-      frame = requestAnimationFrame(tick);
-    }
-    function sync() {
-      cancelAnimationFrame(frame);
-      previous = undefined;
-      const stopped = !visible || document.hidden || paused;
-      scene.toggleAttribute("data-paused", stopped);
-      if (document.documentElement.dataset.motion === "off") {
-        body.removeAttribute("mask");
-        behind = false;
-        elapsed.current = 0;
-        carrier.setAttribute("transform", "translate(505 353)");
-        crescent.removeAttribute("transform");
-      } else {
-        paint();
-        if (!stopped) frame = requestAnimationFrame(tick);
-      }
-    }
-    sync();
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      sync();
-    });
-    observer.observe(scene);
-    preference.addEventListener("change", sync);
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      observer.disconnect();
-      preference.removeEventListener("change", sync);
-      document.removeEventListener("visibilitychange", sync);
-      cancelAnimationFrame(frame);
-    };
-  }, [paused]);
-
+/** One row of the picture: the shares, the buyer's cash and the lender. */
+function StepScene({ kind }: { kind: (typeof STEPS)[number]["kind"] }) {
+  const stuck = kind !== "open";
+  const paid = kind === "repaid";
   return (
-    <div className="orrery" ref={stage}>
-      <svg className="orbit" viewBox="0 0 640 540" aria-hidden="true">
-        <defs>
-          <mask
-            id="eclipse"
-            maskUnits="userSpaceOnUse"
-            x="-80"
-            y="0"
-            width="800"
-            height="540"
-          >
-            <rect x="-80" width="800" height="540" fill="white" />
-            <circle cx="320" cy="270" r="189" fill="black" />
-          </mask>
-          <linearGradient id="solar" x2="0.35" y2="1">
-            <stop stopColor="#ffba52" />
-            <stop offset=".48" stopColor="#ff6126" />
-            <stop offset="1" stopColor="#d2280c" />
-          </linearGradient>
-          <clipPath id="disc">
-            <circle cx="320" cy="270" r="189" />
-          </clipPath>
-        </defs>
-        <g transform="rotate(-32 320 270)" fill="none" stroke="#958c7c">
-          {[track.y, 134, 174, 218].map((r, i) => (
-            <ellipse
-              key={r}
-              className="rail"
-              pathLength="1"
-              cx="320"
-              cy={i === 0 ? 270 - track.y * track.e : 270}
-              rx={track.x}
-              ry={r}
-              strokeWidth=".85"
-            />
-          ))}
-          <circle
-            cx="320"
-            cy="270"
-            r="242"
-            strokeDasharray="1 6"
-            strokeWidth="2"
-          />
-          <circle cx="320" cy="270" r="189" fill="url(#solar)" stroke="none" />
-          <g clipPath="url(#disc)" stroke="#ffedbd" strokeWidth=".85">
-            <g className="surface">
-              {Array.from({ length: 68 }, (_, i) => (
-                <ellipse
-                  key={i}
-                  cx="201"
-                  cy="119"
-                  rx={73 + i * 5}
-                  ry={60 + i * 5.5}
-                  opacity={0.75 - i / 105}
-                />
-              ))}
-            </g>
-          </g>
-          {[track.y, 134, 174].map((r, i) => (
-            <path
-              key={r}
-              className="rail"
-              pathLength="1"
-              d={`M-28 ${i === 0 ? 270 - track.y * track.e : 270}a348 ${r} 0 0 0 696 0`}
-              stroke="#fff4dd"
-              strokeWidth="1.6"
-              clipPath="url(#disc)"
-            />
-          ))}
-          <circle cx="320" cy="488" r="7" stroke="none" fill="#e8481c" />
-          <circle cx="320" cy="52" r="5" stroke="none" fill="#201e1b" />
-          <g ref={planet} stroke="none">
-            <g transform="translate(505 353)">
-              <g className="transit">
-                <circle r="40" fill="#241f1a" />
-                <path
-                  d="M16 -37a40 40 0 0 0 -32 74a46 46 0 0 1 32 -74"
-                  fill="#ffb466"
-                />
-              </g>
-            </g>
-          </g>
+    <svg viewBox="0 0 300 52" fill="none" strokeWidth="2" strokeLinecap="round">
+      <path
+        d="M36 6H56L64 14V46H36Z"
+        stroke={stuck ? "#605b54" : "#201e1b"}
+        strokeDasharray={stuck ? "3 4" : undefined}
+        strokeLinejoin="round"
+      />
+      {stuck ? (
+        <path d="M28 44L72 8" stroke="#201e1b" strokeWidth="3" />
+      ) : (
+        <path d="M43 23H57M43 30H57M43 37H52" stroke="#201e1b" />
+      )}
+      {paid ? (
+        <>
+          <circle cx="150" cy="26" r="20" stroke="#605b54" strokeDasharray="3 4" />
+          <path d="M178 26H214M207 19L214 26L207 33" stroke="#be3516" />
+        </>
+      ) : (
+        <>
+          <circle cx="150" cy="26" r="21" fill="#be3516" />
+          <rect x="141" y="24" width="18" height="13" rx="2" fill="#fff" />
+          <path d="M145 24V20a5 5 0 0 1 10 0V24" stroke="#fff" strokeWidth="2.5" />
+        </>
+      )}
+      <circle cx="250" cy="26" r="21" stroke="#201e1b" />
+      {kind === "open" ? (
+        <path d="M277 26H297M290 19L297 26L290 33" stroke="#201e1b" />
+      ) : null}
+      {paid ? (
+        <g className="payment">
+          <circle cx="250" cy="26" r="21" fill="#be3516" />
+          <path className="payment-done" d="M241 26L248 33L260 20" stroke="#fff" strokeWidth="3" />
         </g>
-      </svg>
-      <button
-        type="button"
-        aria-label={paused ? "Play orbit" : "Pause orbit"}
-        onClick={() => setPaused(!paused)}
-      >
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <path d={paused ? "M4 2L14 8 4 14Z" : "M4 3h3v10H4zM9 3h3v10H9z"} />
-        </svg>
-      </button>
-    </div>
+      ) : null}
+    </svg>
+  );
+}
+
+function Steps() {
+  return (
+    <ol className="loan-steps" role="list" aria-label="How a loan is repaid when the shares freeze">
+      {STEPS.map(({ kind, text, labels }) => (
+        <li key={kind}>
+          <p>{text}</p>
+          <div className="step-scene" aria-hidden="true">
+            <StepScene kind={kind} />
+            {labels.map((label) => (
+              <span key={label}>{label}</span>
+            ))}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -226,24 +133,20 @@ export default function Landing({
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
-          <h1>The issuer froze the shares. The loan still closed.</h1>
-          {publicEvidence ? (
-            <p className="intro-second">
-              On testnet our test issuer froze one loan&apos;s shares and took
-              back another&apos;s. Both loans closed
-              {neighbourRepayment(publicEvidence, runLoans)
-                ? ", and a third open loan was untouched"
-                : null}
-              .
-            </p>
-          ) : null}
+          <h1>If the shares freeze, locked cash repays the lender.</h1>
+          <p className="intro-why">
+            A fund company (the issuer) can freeze its shares or take them back.
+            If the borrower then does not pay, the lender may have nothing to
+            sell.
+          </p>
           <p className="intro-lede">
-            Perihelion gives lenders on Blend, a lending protocol on Stellar,
-            cash to fall back on. A buyer, for example a dealer who wants the
-            shares at a discount, locks USDC before the loan opens. If the issuer
-            freezes the shares or takes them back, anyone can close the loan from
-            that cash once it is due. The borrower can repay at any time before
-            that.
+            Before a loan against fund shares opens, a buyer who wants those
+            shares at a discount locks at least the loan amount in cash. If the
+            fund company freezes the shares or takes them back, that cash can
+            repay the lender once the loan is due.
+          </p>
+          <p className="intro-where">
+            Stellar testnet, test money, our own accounts.
           </p>
           <div className="intro-actions">
             {sandboxReady ? (
@@ -277,17 +180,23 @@ export default function Landing({
                 : "In the app: borrow test dollars, freeze the shares and see the lenders paid. No sign-up."}
             </p>
           ) : null}
-          <p className="intro-note">
-            {publicLoans > 0
-              ? "Real runs on Stellar testnet. Test assets, no real money."
-              : sandboxReady
+          {publicLoans === 0 ? (
+            <p className="intro-note">
+              {sandboxReady
                 ? "The sandbox runs covered loans with test money. Our main testnet market has none yet."
                 : marketFile === "fresh.json"
                   ? "Live market on Stellar testnet. No covered loan there yet. No real money."
                   : "Parts are live on Stellar testnet. No covered loan there yet. No real money."}
-          </p>
+            </p>
+          ) : null}
         </div>
-        <Orbit />
+        <Steps />
+        <p className="intro-detail">
+          The lender is a pool on Blend, a lending protocol on Stellar, and the
+          cash is USDC. The buyer is, for example, a dealer. The borrower can
+          repay, or close the loan from the locked cash, at any time. Once the
+          loan is due or in liquidation, anyone can close it from that cash.
+        </p>
       </section>
 
       <LoanProof

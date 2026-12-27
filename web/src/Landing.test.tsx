@@ -84,17 +84,33 @@ describe("landing links", () => {
     }
   });
 
-  it("opens with the problem, then the proof, the buyer, the price and the live question", () => {
+  it("opens with the claim and its picture, then the proof, the buyer, the price and the live question", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain(
-      "<h1>The issuer froze the shares. The loan still closed.</h1>",
+      "<h1>If the shares freeze, locked cash repays the lender.</h1>",
     );
     expect(html).toContain(
-      "Perihelion gives lenders on Blend, a lending protocol on Stellar, cash to fall back on. A buyer, for example a dealer who wants the shares at a discount, locks USDC before the loan opens. If the issuer freezes the shares or takes them back, anyone can close the loan from that cash once it is due. The borrower can repay at any time before that.",
+      "A fund company (the issuer) can freeze its shares or take them back. If the borrower then does not pay, the lender may have nothing to sell.",
+    );
+    expect(html).toContain(
+      "Before a loan against fund shares opens, a buyer who wants those shares at a discount locks at least the loan amount in cash. If the fund company freezes the shares or takes them back, that cash can repay the lender once the loan is due.",
+    );
+    expect(html).toContain("Stellar testnet, test money, our own accounts.");
+    for (const step of [
+      "1. A buyer locks cash. Then the loan opens.",
+      "2. The fund company freezes or takes back the shares.",
+      "3. Loan due: locked cash repays the lender. Frozen: the buyer waits. Taken back: the buyer loses.",
+    ])
+      expect(html).toContain(`<p>${step}</p>`);
+    expect(html).toContain(
+      "The lender is a pool on Blend, a lending protocol on Stellar, and the cash is USDC. The buyer is, for example, a dealer. The borrower can repay, or close the loan from the locked cash, at any time. Once the loan is due or in liquidation, anyone can close it from that cash.",
     );
     const order = [
       "<h1>",
+      'class="loan-steps"',
+      'class="intro-detail"',
       'id="proof"',
+      "<h2>The issuer froze the shares. The loan still closed.</h2>",
       'id="buyer"',
       'id="borrower"',
       'id="price"',
@@ -102,7 +118,7 @@ describe("landing links", () => {
     ].map((mark) => html.indexOf(mark));
     expect(order[0]).toBeGreaterThan(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(html).toContain("The issuer froze the shares. The loan still closed.");
+    expect(html).toContain("A separate test account closed the frozen loan.");
     expect(html).toContain("The issuer took the shares back. The loan still closed.");
     expect(html).toContain(
       "The buyer&#x27;s locked cash repaid the debt, and the buyer lost what was used. Another borrower&#x27;s open loan was untouched.",
@@ -110,6 +126,9 @@ describe("landing links", () => {
     expect(html.match(/Local test, not public testnet/g)).toHaveLength(2);
     expect(html).not.toContain("On testnet our test issuer");
     expect(html).toContain("No outside audit. AI agents reviewed earlier code.");
+    expect(html).toContain(
+      'Lenders can still lose money in other ways. <a href="/security#limits">Known limits</a>',
+    );
     expect(html).toContain("No real issuer, buyer or lender yet.");
     expect(html).toContain(
       "Test assets, a mock price, our own accounts, and our own copy of unmodified Blend v2.",
@@ -191,12 +210,12 @@ describe("landing links", () => {
     expect(html).toContain(
       `Check it on Stellar Expert: ${link("freeze", "the freeze")} (set_authorized, false), then ${link("settle", "the closing")} (settle), ${later}.`,
     );
-    expect(html).toContain("Real runs on Stellar testnet. Test assets, no real money.");
+    expect(html).toContain("Stellar testnet, test money, our own accounts.");
     expect(html).not.toContain("No covered loan there yet");
     expect(html).not.toContain("Local test, not public testnet");
   });
 
-  it("shows the public taken-back loan beside the frozen one, on the first screen too", () => {
+  it("shows the public taken-back loan beside the frozen one, under the result that heads both", () => {
     const { steps } = (localFixture.loans as Record<string, { steps: FixtureStep[] }>).clawback!;
     const hashOf = (kind: string) => steps.find((step) => step.kind === kind)!.txHash;
     const link = (hash: string, text: string) =>
@@ -224,8 +243,9 @@ describe("landing links", () => {
       ],
     };
     const html = render(neighbour);
-    const intro = html.slice(0, html.indexOf('id="proof"'));
-    expect(intro).toContain(
+    const proof = html.slice(html.indexOf('id="proof"'), html.indexOf('class="proof-columns'));
+    expect(proof).toContain("<h2>The issuer froze the shares. The loan still closed.</h2>");
+    expect(proof).toContain(
       "On testnet our test issuer froze one loan&#x27;s shares and took back another&#x27;s. Both loans closed, and a third open loan was untouched.",
     );
     expect(html).toContain(
@@ -251,7 +271,7 @@ describe("landing links", () => {
     );
     expect(html).toContain("Local test, not public testnet");
     expect(html).toContain("No covered loan there yet.");
-    expect(html).not.toContain("Real runs on Stellar testnet");
+    expect(html).not.toContain("On testnet our test issuer");
     expect(html).not.toContain("Check it on Stellar Expert");
     expect(actionsOf(html)).toContain('href="/security#measured"');
   });
@@ -301,7 +321,8 @@ describe("landing links", () => {
       createElement(Landing, { evidence: RECORDED_TESTNET }),
     );
     expect(html).toContain('<a class="launch" href="/status#trace">See the recorded loans</a>');
-    expect(html).toContain("Real runs on Stellar testnet.");
+    expect(html).toContain("The recorded runs on Stellar testnet are in the status page.");
+    expect(html).toContain("Stellar testnet, test money, our own accounts.");
     expect(html).not.toContain("/app?loan=frozen");
     expect(html).not.toContain("No covered loan there yet");
   });

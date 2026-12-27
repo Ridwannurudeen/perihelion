@@ -29,9 +29,9 @@ const ENDING_ORDER: readonly LoanEnding[] = [
 ];
 
 const LOCAL_LABEL = "Local test, not public testnet";
-const LOCAL_TITLE = "The issuer froze the shares. The loan still closed.";
-const LOCAL_TEXT =
-  "A separate test account closed it, using cash the buyer locked before the loan began.";
+const PROOF_TITLE = "The issuer froze the shares. The loan still closed.";
+const LOCAL_TITLE = "A separate test account closed the frozen loan.";
+const LOCAL_TEXT = "It used cash the buyer locked before the loan began.";
 const LOCAL_TAKEN_TITLE =
   "The issuer took the shares back. The loan still closed.";
 const LOCAL_TAKEN_TEXT =
@@ -56,7 +56,7 @@ function closedLater(evidence: LoanEvidenceFile, ending: "frozen" | "clawback"):
 }
 
 /** The repayment of the loan that was open while the shares were taken back. */
-export function neighbourRepayment(
+function neighbourRepayment(
   evidence: LoanEvidenceFile,
   runs: RunLoans,
 ): string | null {
@@ -130,6 +130,10 @@ function Limits() {
       <h3 id="limits-title">Limits</h3>
       <ul className="limits-list">
         <li>
+          Lenders can still lose money in other ways.{" "}
+          <a href="/security#limits">Known limits</a>
+        </li>
+        <li>
           Test assets, a mock price, our own accounts, and our own copy of
           unmodified Blend v2.
         </li>
@@ -143,18 +147,21 @@ function Limits() {
 /** The frozen and the taken-back loan side by side, then what is not proven. */
 function Pair({
   label,
+  summary,
   frozen,
   taken,
   children,
 }: {
   label: string;
+  summary?: string;
   frozen: ReactNode;
   taken: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="chapter proof-section" id="proof">
-      <h2>What is proven</h2>
+      <h2>{PROOF_TITLE}</h2>
+      {summary ? <p className="proof-summary">{summary}</p> : null}
       <div className="proof-columns proof-pair">
         <div className="proof-panel">
           <div className="eyebrow">{label}</div>
@@ -188,6 +195,9 @@ export function LoanProof({
     return (
       <Pair
         label="Stellar testnet"
+        summary={`On testnet our test issuer froze one loan's shares and took back another's. Both loans closed${
+          neighbour ? ", and a third open loan was untouched" : ""
+        }.`}
         frozen={
           <>
             <h3>{headlineFor(evidence.loans.frozen)}</h3>

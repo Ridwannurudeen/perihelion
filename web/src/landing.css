@@ -102,36 +102,9 @@ footer {
 .intro {
   display: grid;
   align-items: center;
-  grid-template-columns: 51% 49%;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 26px clamp(28px, 3.6vw, 56px);
   padding-block: clamp(36px, 3.3vw, 52px) clamp(20px, 1.8vw, 28px);
-}
-.orrery {
-  position: relative;
-  width: 102%;
-}
-.orbit {
-  display: block;
-  width: 100%;
-  overflow: visible;
-}
-.orrery button {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 44px;
-  height: 44px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-.orrery button:hover {
-  color: var(--accent);
-}
-:root[data-motion="off"] .orrery button {
-  display: none;
 }
 h1,
 h2,
@@ -154,20 +127,95 @@ p,
 dt {
   color: var(--muted);
 }
-.intro p.intro-second {
+.intro p.intro-why {
   margin-block: 22px 0;
   color: var(--ink);
-  font-weight: 550;
 }
-.intro p.intro-second + .intro-lede {
-  margin-block: 12px 24px;
+.intro p.intro-lede {
+  margin-block: 12px 14px;
+}
+.intro p.intro-where {
+  margin-block: 0 22px;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.intro p.intro-detail {
+  grid-column: 1 / -1;
+  max-width: 100ch;
+  margin-block: 0;
+  font-size: 1rem;
+}
+.intro ol.loan-steps {
+  padding: 4px clamp(16px, 2vw, 26px);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: #fff;
+  list-style: none;
+}
+.loan-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  margin: 0;
+  padding: 20px 0;
+}
+.loan-steps li + li {
+  margin: 0;
+  border-top: 1px solid var(--rule);
+}
+.intro .loan-steps p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+.step-scene {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  row-gap: 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.25;
+  text-align: center;
+}
+.step-scene svg {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+}
+.payment {
+  animation: pay var(--draw) var(--breathe) var(--leg) backwards;
+}
+@keyframes pay {
+  from {
+    transform: translateX(-100px);
+  }
+}
+.payment-done {
+  animation: paid var(--receipt) var(--enter) calc(var(--leg) + var(--draw)) backwards;
+}
+@keyframes paid {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 1000px) {
+  .loan-steps li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-block: 14px;
+  }
 }
 @media (min-width: 901px) {
-  /* One line more: the buttons still fit the first screen of a laptop. */
-  .intro:has(.intro-second) h1 {
+  /* The buttons and the picture still fit the first screen of a laptop. */
+  .intro h1 {
     font-size: clamp(2.9rem, 4.6vw, 4.4rem);
   }
-  .intro:has(.intro-second) p {
+  .intro p {
     max-width: 46ch;
   }
 }
@@ -387,13 +435,6 @@ footer {
     padding: 13px 22px;
     font-size: 1rem;
   }
-  .orrery {
-    margin: 18px auto 0;
-    width: min(100%, 400px);
-  }
-  .orrery {
-    width: min(100%, 240px);
-  }
   .intro {
     padding-block: 24px 18px;
   }
@@ -418,25 +459,6 @@ footer {
   footer .wordmark {
     width: 100%;
     margin-bottom: 14px;
-  }
-}
-.transit {
-  animation: approach var(--approach) var(--arrive);
-}
-@keyframes approach {
-  from {
-    transform: translate(-110px, 13px);
-  }
-  50% {
-    transform: translate(-30px, 5px);
-  }
-}
-.surface {
-  animation: drift var(--surface) var(--breathe) alternate infinite;
-}
-@keyframes drift {
-  to {
-    transform: translate(6px, 3px);
   }
 }
 .rail {
@@ -962,6 +984,10 @@ footer [aria-current] {
   font-size: clamp(1.95rem, 3.2vw, 2.8rem);
   margin-bottom: 18px;
 }
+.proof-section .proof-summary {
+  max-width: 68ch;
+  margin-bottom: 20px;
+}
 .proof-columns {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
@@ -1112,7 +1138,7 @@ footer [aria-current] {
 @media (min-width: 901px) {
   .proof-pair .limits-list {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 24px;
   }
   .proof-pair .limits-list li + li {
@@ -1128,8 +1154,20 @@ footer [aria-current] {
   .intro h1 {
     font-size: clamp(2.15rem, 9.6vw, 3.4rem);
   }
+  .intro p.intro-why {
+    margin-top: 14px;
+  }
   .intro p.intro-lede {
-    margin-block: 14px 16px;
+    margin-block: 10px;
+  }
+  .intro p.intro-where {
+    margin-bottom: 16px;
+  }
+  .loan-steps {
+    margin-top: 22px;
+  }
+  .intro p.intro-detail {
+    margin-top: 18px;
   }
   .intro-actions {
     gap: 8px 10px;
@@ -1141,10 +1179,6 @@ footer [aria-current] {
   }
   .intro .intro-note {
     margin-top: 10px;
-  }
-  .orrery {
-    width: min(100%, 170px);
-    margin-top: 8px;
   }
   .proof-section {
     padding-block: 18px 30px;

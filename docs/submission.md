@@ -1,14 +1,16 @@
 # Perihelion
 
-Perihelion is for USDC loans against tokenized fund shares that the issuer can freeze or take back. **Before each loan opens, a dealer who wants the shares locks at least as much USDC as is lent, so the lender can still be paid when the shares are frozen or gone.**
+**If the shares freeze, locked cash repays the lender.**
 
-We call that dealer the buyer: if the loan is not repaid, it can take the shares at a discount. The borrower can close it from that cash at any time. Once it is due or in liquidation, anyone can. The lender is a pool on Blend, a lending protocol on Stellar. Blend's code is unchanged, and the shares never enter the pool.
+Before a loan against tokenized fund shares opens, a buyer who wants the shares at a discount locks at least as much USDC as is lent. If the fund company (the issuer) freezes or takes back the shares, that cash can repay the lender once the loan is due. If frozen, the buyer waits; if taken back, it loses the cash used. Stellar testnet, test money, our own accounts.
+
+The borrower can close the loan from that cash at any time. Once it is due or in liquidation, anyone can. The lender is a pool on Blend, a Stellar lending protocol. Blend's code is unchanged and the shares never enter the pool.
 
 ## Try it
 
-No wallet is needed, and it takes about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares are still frozen. Then [compare it with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there the same freeze stops the payment.
+No wallet, about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares stay frozen. Then [compare it with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there a freeze stops the payment.
 
-In the same app you can also repay and get your shares back, [back a loan](https://perihelion.gudman.xyz/app?tab=back) with your own test cash, [take the shares back as the issuer](https://perihelion.gudman.xyz/app?tab=issuer), [cut or stop the price](https://perihelion.gudman.xyz/app?tab=drill) and still close the loan, [lend](https://perihelion.gudman.xyz/app?tab=lend), and close a stranger's loan once it is due. Each step is a testnet transaction with a link. It is all test money, and our program plays whoever is missing.
+In the same app you can repay and get your shares back, [back a loan](https://perihelion.gudman.xyz/app?tab=back) with your own test cash, [take the shares back as the issuer](https://perihelion.gudman.xyz/app?tab=issuer), [cut or stop the price](https://perihelion.gudman.xyz/app?tab=drill) and still close the loan, [lend](https://perihelion.gudman.xyz/app?tab=lend), and close a stranger's loan once due. Each step is a testnet transaction with a link. Our program plays whoever is missing.
 
 ## Proof
 

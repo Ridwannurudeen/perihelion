@@ -1,6 +1,6 @@
 # One screen for judges
 
-**The claim.** A fund company can freeze its tokenized shares or take them back. If the borrower then does not pay, a lender may have nothing to sell. In Perihelion a dealer who wants the shares, the buyer, locks at least as much USDC as is lent before the loan opens. The borrower can close the loan from that cash at any time. Once it is due or in liquidation, anyone can, even if the shares are frozen or gone.
+**The claim: if the shares freeze, locked cash repays the lender.** A fund company, the issuer, can freeze its shares or take them back. If the borrower then does not pay, the lender may have nothing to sell. Before a loan against tokenized fund shares opens, a buyer who wants those shares at a discount locks at least as much USDC as is lent. If the fund company freezes the shares or takes them back, that cash can repay the lender once the loan is due or in liquidation. Anyone can make that repayment. If the shares are frozen, the buyer waits for them; if they are taken back, the buyer loses the cash used. The borrower can close the loan from that cash at any time. Stellar testnet, test money, our own accounts.
 
 ## Try it: four presses, no wallet
 

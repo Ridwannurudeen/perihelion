@@ -43,7 +43,7 @@ export const routes = {
   "/": [
     "Home",
     "Covered loans on Stellar testnet",
-    "Lend against issuer-controlled assets on Stellar with a dedicated USDC reserve for each Blend loan.",
+    "If the shares freeze, locked cash repays the lender. Before a loan against fund shares opens, a buyer locks at least the loan amount in cash. Stellar testnet, test money.",
   ],
   ...pages,
   "/app": [

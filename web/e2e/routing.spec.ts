@@ -233,18 +233,11 @@ test("public navigation reaches real routes, sections and deployment files", asy
   );
 });
 
-test("the first screen of a laptop shows both buttons, also with the line on the public loans", async ({ page }) => {
+test("the first screen of a laptop shows the headline, the picture and both buttons", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  // This line is there only when the site is built with the public records.
-  await page.locator(".intro h1").evaluate((title) => {
-    if (title.nextElementSibling?.classList.contains("intro-second")) return;
-    const line = document.createElement("p");
-    line.className = "intro-second";
-    line.textContent =
-      "The issuer took another loan's shares back. That loan closed too, and a third open loan was untouched.";
-    title.after(line);
-  });
+  for (const part of [".intro h1", ".intro-why", ".intro-lede", ".intro-where", ".loan-steps", ".intro-actions"])
+    await expect(page.locator(part)).toBeInViewport({ ratio: 1 });
   for (const note of await page.locator(".intro-note").all()) await expect(note).toBeInViewport({ ratio: 1 });
 });
 
@@ -318,7 +311,7 @@ test("public pages stay usable when testnet and the deployment file do not answe
   );
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText(
-    "The issuer froze the shares. The loan still closed.",
+    "If the shares freeze, locked cash repays the lender.",
   );
   await expect(page.locator("#proof")).toBeVisible();
   await expect(page.locator(".limits-panel")).toBeVisible();
@@ -486,11 +479,11 @@ test("release build requires a public origin and emits canonical HTML, share ima
       expect(preloaded.some((file) => file.startsWith("/assets/App-"))).toBe(false);
       if (route === "/") {
         expect(html).toContain(
-          "<h1>The issuer froze the shares. The loan still closed.</h1>",
+          "<h1>If the shares freeze, locked cash repays the lender.</h1>",
         );
       } else {
         expect(html).not.toContain(
-          "<h1>The issuer froze the shares. The loan still closed.</h1>",
+          "<h1>If the shares freeze, locked cash repays the lender.</h1>",
         );
         expect(html).toContain("data-boot");
       }

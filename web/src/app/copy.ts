@@ -4,7 +4,7 @@ import type { FailureKind } from "./chain-types";
 
 export const HEADING = "Try a loan that survives a freeze";
 export const LEAD =
-  "A fund can freeze its shares. If the borrower then does not pay, a lender has nothing it can sell. Here a buyer locks cash before each loan opens, so the lenders can still be paid.";
+  "A fund company can freeze its shares or take them back. If the borrower then does not pay, the lenders may have nothing to sell. So before a loan opens, a buyer who wants the shares at a discount locks at least the loan amount in cash. That cash can repay the lenders once the loan is due, and the borrower can close the loan from it at any time.";
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";

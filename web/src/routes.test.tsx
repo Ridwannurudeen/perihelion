@@ -13,6 +13,7 @@ import {
   shareLabel,
   type Route,
 } from "./routes";
+import { LANDING_HEADLINE } from "./boot";
 import { Inline } from "./Inline";
 import { HONEST_LINE } from "./sandbox/copy";
 
@@ -34,6 +35,7 @@ it("keeps console aliases on home and isolates public routes", () => {
   expect(documentTitle(null)).toBe("Page not found · Perihelion");
   expect(documentTitle("/")).toBe(metadata("/").title);
   expect(metadata("/status").description).not.toContain("**");
+  expect(metadata("/").description).toContain(LANDING_HEADLINE);
   expect(metadata("/").image).toBe("/share/home.png");
 });
 

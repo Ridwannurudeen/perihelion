@@ -5,7 +5,7 @@ describe("first paint headline", () => {
   it("puts the home headline inside the initial HTML", () => {
     expect(html.includes("data-boot")).toBe(true);
     expect(html).toContain(
-      "<h1>The issuer froze the shares. The loan still closed.</h1>",
+      "<h1>If the shares freeze, locked cash repays the lender.</h1>",
     );
     expect(html).toContain('<div id="root">');
   });
