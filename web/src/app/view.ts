@@ -245,7 +245,7 @@ export const lendForm = (
   input: string,
   { account, limits }: Pick<Snapshot, "account" | "limits">,
   signedIn: boolean,
-) => amountForm(input, cents(holdings(signedIn ? account : null, limits).cash), signedIn, text.lend.tooMuch, true);
+) => amountForm(input, holdings(signedIn ? account : null, limits).cash, signedIn, text.lend.tooMuch, true);
 
 export const takeOutForm = (input: string, lent: bigint) =>
   amountForm(input, lent, true, text.lend.tooMuchOut, false);

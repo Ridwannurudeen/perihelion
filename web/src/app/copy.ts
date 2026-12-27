@@ -8,6 +8,8 @@ export const LEAD =
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";
+export const LOOKING_FOR_WALLET = "Looking for your wallet. If it opens, approve there.";
+export const INSTALL_WALLET = "Get Varial";
 export const START_STEPS = {
   1: "1 of 2: making your test account",
   2: "2 of 2: sending you test money",
@@ -46,7 +48,6 @@ export const FORGET_TEST_SURE = "Leave it for good? Its loans stay on the networ
 export const FORGET_YES = "Yes, leave it";
 export const FORGET_NO = "Keep it";
 export const DISCONNECT = "Disconnect the wallet";
-export const NO_MONEY = "This account has no test money yet.";
 
 export const EXAMPLE_CAPTION = "An example: a loan of 800.00 after the fund freezes its shares";
 /** What is going on right now, or nothing when it is quiet. */
@@ -129,9 +130,13 @@ export const outcomes = {
   repay: "You repay",
   repayText: (debt: string, shares: string, locked: string) =>
     `You pay back ${debt} plus a little interest. Your ${shares} shares return. The buyer's ${locked} was never needed.`,
+  repayPlain:
+    "You pay back what you borrowed plus a little interest. Your shares return. The buyer's cash was never needed.",
   default: "You do not repay",
   defaultText: (loan: string) =>
     `The locked cash pays the lenders. You keep the ${loan}, and the buyer gets your shares.`,
+  defaultPlain:
+    "The locked cash pays the lenders. You keep what you borrowed, and the buyer gets your shares.",
   freeze: "The fund freezes the shares",
   freezeText: "Nobody can sell them. The locked cash still pays the lenders. You can try this on your loan.",
 } as const;

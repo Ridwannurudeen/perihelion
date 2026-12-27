@@ -60,7 +60,7 @@ const ORDER: readonly LoanEnding[] = ["frozen", "clawback", "liquidated", "repai
 const NAMES: Record<LoanEnding, string> = {
   frozen: "Frozen loan",
   clawback: "Taken-back loan",
-  liquidated: "Liquidated loan",
+  liquidated: "Loan closed after an auction",
   repaid: "Repaid loan",
 };
 

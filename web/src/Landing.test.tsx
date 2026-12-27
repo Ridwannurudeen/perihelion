@@ -74,6 +74,15 @@ function internalLinkHtml(html: string): string[] {
   return Array.from(html.matchAll(/<a[^>]*href="\/[^"]*"[^>]*>[\s\S]*?<\/a>/g), (match) => match[0]);
 }
 
+describe("what the home page says about plain Blend", () => {
+  it("gives the three differences and what plain Blend can do too", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null })).replace(/\s+/g, " ");
+    expect(html).toContain("Plain Blend with the same cash locked can also be repaid in a freeze.");
+    for (const difference of ["Shares stay out", "No pool approval", "Other loans left alone"])
+      expect(html).toContain(`<dt>${difference}</dt>`);
+  });
+});
+
 describe("landing links", () => {
   it("does not use an external-link arrow on links within the site", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));

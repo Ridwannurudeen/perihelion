@@ -70,8 +70,8 @@ export function prelaunchMessage(input: {
   const closing = loansHaveRun
     ? " You can test the rules of the contracts already there."
     : coverReady
-      ? " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back."
-      : " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.";
+      ? " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one closed after an auction, one with its shares frozen, and one with its shares taken back."
+      : " Next, we will run four covered loans on a new pool with at least a 14-decimal price feed: one repaid, one closed after an auction, one with its shares frozen, and one with its shares taken back. Until then, you can test the rules of the contracts already there.";
   return { title, body: `${presentSentence}${missingSentence}${closing}` };
 }
 

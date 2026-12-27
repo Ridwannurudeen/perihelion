@@ -3,7 +3,7 @@ import { formatUnits } from "../../lib/format";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, Rows } from "../parts";
-import { dollars, lendForm, poolUse, sevenDecimals, takeOutForm, typed, yearlyInterest } from "../view";
+import { dollars, exact, lendForm, poolUse, sevenDecimals, takeOutForm, typed, yearlyInterest } from "../view";
 
 export function Lend() {
   const { chain, run, snapshot, signedIn } = useMarket();
@@ -61,7 +61,7 @@ export function Lend() {
             unit={text.DOLLARS}
             value={taking ? outText : amounts.lend}
             onChange={(value) => setAmounts({ ...amounts, [taking ? "out" : "lend"]: value })}
-            hint={taking ? text.lend.lent(dollars(form.max)) : text.lend.have(dollars(form.max))}
+            hint={taking ? text.lend.lent(exact(form.max)) : text.lend.have(exact(form.max))}
             max={typed(form.max)}
             problem={form.problem}
           />

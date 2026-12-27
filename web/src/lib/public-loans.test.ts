@@ -57,7 +57,7 @@ describe("the public loans the console lists", () => {
     expect(loans.map((loan) => loan.name)).toEqual([
       "Frozen loan",
       "Taken-back loan",
-      "Liquidated loan",
+      "Loan closed after an auction",
       "Repaid loan",
       "Loan closed by our keeper",
       "Neighbour loan",

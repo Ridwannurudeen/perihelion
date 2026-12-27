@@ -469,6 +469,17 @@
   color: #4a4540;
 }
 
+/* Stands where the pressed button was, at its size. */
+.sandbox-shown {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 9px 18px;
+  color: var(--sb-ink-soft);
+  font-size: 0.95rem;
+}
+
 .sandbox-button-quiet {
   border-color: var(--sb-rule-strong);
   background: transparent;

@@ -121,7 +121,7 @@ describe("loan evidence screen", () => {
       "Stellar testnet. Test assets, a mock price, accounts run by our team.",
     );
     expect(text).toContain("What the four loans will show");
-    for (const label of ["Repaid", "Liquidated", "Frozen", "Taken back"]) {
+    for (const label of ["Repaid", "Auctioned", "Frozen", "Taken back"]) {
       expect(text).toContain(label);
     }
     expect(text).toContain("What is proven today");
@@ -497,6 +497,11 @@ describe("loan evidence screen", () => {
     expect(page("liquidated", "c".repeat(64))).not.toContain("who paid it");
   });
 
+  it("says so when the address names a loan there is not", () => {
+    expect(render(fixture, "zzz")).toContain("We have no loan of that name. This is the frozen one.");
+    for (const known of ["frozen", null]) expect(render(fixture, known)).not.toContain("no loan of that name");
+  });
+
   it("does not call a paid loan liquidated, because nobody bid in its auction", () => {
     const file = JSON.parse(JSON.stringify(paidFixture)) as typeof paidFixture;
     const loans: Record<string, { closed: { by: string }; failedAttempts: unknown[] }> =
@@ -514,7 +519,7 @@ describe("loan evidence screen", () => {
       "<strong>Closed during an auction, attempt 1:</strong> the run missed the time to close the loan during an auction, so the loan was closed later.",
     );
     expect(page).not.toMatch(/liquidat/i);
-    expect(html).toMatch(/href="\/app\?loan=liquidated"[^>]*>(?:<[^>]*>)*Liquidated</);
+    expect(html).toMatch(/href="\/app\?loan=liquidated"[^>]*>(?:<[^>]*>)*Auctioned</);
   });
 
   it("does not claim an outside account that closed a paid loan", () => {

@@ -89,6 +89,7 @@ export function StillOnItsWay() {
 
 export function waitingText(busy: Busy, wallet: boolean): string {
   if (busy.step) return text.START_STEPS[busy.step];
+  if (busy.key === "connect" && !busy.progress) return text.LOOKING_FOR_WALLET;
   const { progress, seconds } = busy;
   if (wallet && (progress ? progress.phase === "signing" : seconds >= 2))
     return progress && progress.attempt > 1 ? text.sending.walletAgain : text.sending.wallet;

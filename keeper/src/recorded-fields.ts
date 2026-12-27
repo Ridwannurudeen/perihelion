@@ -1,4 +1,4 @@
-import { MissingReceipt, debtValue, isoTime, type ReceiptBook } from "./receipt-book.js";
+import { MissingReceipt, debtValue, type ReceiptBook } from "./receipt-book.js";
 import type { LoanARecord, LoanBRecord, RunRecord } from "./verify-demo.js";
 import type { IssuerLoansRecord } from "./verify-issuer-loans.js";
 import type { KeeperLoansRecord } from "./verify-keeper-loan.js";

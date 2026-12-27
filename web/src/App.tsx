@@ -35,7 +35,6 @@ import {
 } from "./lib/actions";
 import { loadDashboard, type DashboardData } from "./lib/chain";
 import {
-  NETWORK_LABEL,
   localDeploymentAvailable,
   marketKey,
   signerScope,

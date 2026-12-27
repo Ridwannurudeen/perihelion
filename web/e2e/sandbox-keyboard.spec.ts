@@ -25,7 +25,7 @@ test("one run works with the keyboard alone and says each step", async ({ page }
   await expect(said(page)).toHaveText("Both loans are open. Freeze the shares.");
   await expect(page.getByRole("button", { name: "Freeze the shares" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(said(page)).toHaveText("Freezing, about 10 seconds...");
+  await expect(said(page)).toHaveText("Freezing, 5 to 30 seconds...");
   await expect(said(page)).toHaveText("The shares are frozen. Try to close both loans.");
   await expect(page.getByRole("button", { name: "Close both loans" })).toBeFocused();
   await page.keyboard.press("Enter");

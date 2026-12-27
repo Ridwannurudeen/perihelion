@@ -376,7 +376,8 @@ export default function Market({
           <li>
             <a href="https://github.com/Marvy247/Apstar">Apstar</a> is a desk for
             fixed-term loans against tokenized Treasuries. After a default its
-            lender receives shares, not a buyer&apos;s cash.
+            lender receives shares, or a claim on them until the issuer approves
+            it, not a buyer&apos;s cash.
           </li>
           <li>
             <a href="https://github.com/noutbook2000/ratchet">Ratchet</a> covers

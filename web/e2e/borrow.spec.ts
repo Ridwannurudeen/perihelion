@@ -264,7 +264,7 @@ for (const size of [{ width: 1280, height: 800 }, PHONE]) {
       const top = await place();
       await page.mouse.click(point.x, point.y);
       await expect(
-        page.getByText("Freezing, about 10 seconds...").first(),
+        page.getByText("Freezing, 5 to 30 seconds...").first(),
       ).toBeVisible();
       expect(await place()).toBe(top);
       await expect(title(page, "Your shares are frozen")).toBeVisible();
@@ -276,7 +276,7 @@ for (const size of [{ width: 1280, height: 800 }, PHONE]) {
       await expect(
         page
           .getByText(
-            ending === "repay" ? "Repaying..." : "Closing, about 10 seconds...",
+            ending === "repay" ? "Repaying..." : "Closing, 5 to 30 seconds...",
           )
           .first(),
       ).toBeVisible();

@@ -12,6 +12,7 @@ import {
   clockTime,
   countdown,
   dollars,
+  exact,
   failureText,
   issuerLoans,
   lendForm,
@@ -127,6 +128,11 @@ describe("the forms", () => {
     expect(at({ person: true, fee: "5000" }).problem).toMatchObject({ field: "fee", fix: { value: "80" } });
     expect(lendForm("20000", snapshot, true).problem?.fix?.value).toBe("10,000");
     expect(lendForm("0", snapshot, true).press).toBe("blocked");
+    // One unit is lost to rounding on the way through the pool. The form names the exact balance.
+    const cash = 10_000n * U - 1n;
+    const after = lendForm("1", { ...snapshot, account: { ...snapshot.account!, cash } }, true);
+    expect(after.max).toBe(cash);
+    expect(exact(after.max)).toBe("9,999.9999999");
     expect(takeOutForm("1", 0n).press).toBe("blocked");
     expect(backForm("1000", 300, snapshot, true)).toMatchObject({ press: "send", loan: 800n * U });
     expect(backForm("0.01", 300, snapshot, true).problem?.fix).toBeDefined();

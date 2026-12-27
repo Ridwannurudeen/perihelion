@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { AppChain, Loan, Snapshot } from "./chain-types";
+import { FREIGHTER_INSTALL_URL } from "../lib/wallet";
 import * as text from "./copy";
 import { Icon } from "./icons";
 import { MarketProvider, scrollToBalances, useMarket, type Tab } from "./market";
@@ -204,12 +205,14 @@ function Welcome() {
 }
 
 function NoticeBox() {
-  const { notice, dismiss } = useMarket();
+  const { notice, dismiss, signedIn } = useMarket();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!notice || !box.current) return;
     box.current.focus({ preventScroll: true });
-    scrollToBalances();
+    // Without an account the long intro is above the message, not the balances.
+    if (signedIn) scrollToBalances();
+    else box.current.scrollIntoView({ block: "center" });
   }, [notice]);
   if (!notice) return null;
   return (
@@ -219,6 +222,7 @@ function NoticeBox() {
           {notice.tone === "good" ? <Icon name="check" size={20} /> : null}
           <span>
             {notice.text} {notice.hash ? <OutLink href={txUrl(notice.hash)}>{text.done.link}</OutLink> : null}
+            {notice.install ? <OutLink href={FREIGHTER_INSTALL_URL}>{text.INSTALL_WALLET}</OutLink> : null}
           </span>
         </p>
         {notice.detail ? (

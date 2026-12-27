@@ -33,7 +33,7 @@ import {
 import { CLOSER_NOT_OURS, NETWORK_DOWN } from "./copy";
 import { costFromCode, costFromError, type CostOutcome } from "./cost";
 import {
-  accountExistsOnHorizon,
+  accountOnNetwork,
   ensureVisitorFunded,
   fundSecondAccount,
   type FriendbotOutcome,
@@ -1256,11 +1256,7 @@ export async function ensureVisitorFundedAction(
     storage: resolved.storage,
     accountExists: async (target) => {
       try {
-        return await accountExistsOnHorizon(
-          resolved.market.horizonUrl,
-          target,
-          resolved.fetchImpl,
-        );
+        return await accountOnNetwork(resolved.server, target);
       } catch {
         return null;
       }
@@ -1283,12 +1279,7 @@ export async function fundSecondAccountAction(
       storage: resolved.storage,
       clock: resolved.clock,
       sleep: resolved.sleep,
-      accountExists: (address) =>
-        accountExistsOnHorizon(
-          resolved.market.horizonUrl,
-          address,
-          resolved.fetchImpl,
-        ),
+      accountExists: (address) => accountOnNetwork(resolved.server, address),
       fetchImpl: resolved.fetchImpl,
       rpcUrl: resolved.market.rpcUrl,
       ...(resolved.onBusy ? { onBusy: resolved.onBusy } : {}),

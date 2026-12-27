@@ -145,7 +145,7 @@ describe("the practice market in memory", () => {
   });
 
   it("returns the cash when the borrower never draws", async () => {
-    const { control, chains, addresses } = await visitors(2);
+    const { control, chains } = await visitors(2);
     must(await chains[0].ask(1_000n * U, 800n * U, 300, U));
     must(await chains[1].back((await chains[1].read()).asks[0]!));
     await control.advance(601);

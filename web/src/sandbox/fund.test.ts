@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Account, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import {
+  accountOnNetwork,
   buildCreateSecondAccountTx,
   FRIENDBOT_TIMEOUT_MS,
   ensureVisitorFunded,
@@ -12,6 +13,16 @@ import { memoryStorage } from "./test-support";
 function textResponse(status: number, body: string): Response {
   return new Response(body, { status });
 }
+
+describe("whether an account is on the network", () => {
+  it("tells a missing account from a network that does not answer", async () => {
+    const asked = (getAccount: () => Promise<Account>) => accountOnNetwork({ getAccount }, "G");
+    const failing = (message: string) => asked(() => Promise.reject(new Error(message)));
+    expect(await asked(async () => new Account(Keypair.random().publicKey(), "1"))).toBe(true);
+    expect(await failing("Account not found: G")).toBe(false);
+    await expect(failing("fetch failed")).rejects.toThrow("fetch failed");
+  });
+});
 
 describe("friendbot funding", () => {
   it("calls friendbot once and remembers success", async () => {

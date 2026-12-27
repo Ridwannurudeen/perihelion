@@ -95,6 +95,7 @@ export const CLOSE_BOTH_BUTTON = "Close both loans";
 export const CLOSE_ONE_BUTTON = "Close the Perihelion loan";
 export const CLOSE_ONE_LINK = "Close one";
 export const SEE_WHO_PAID_BUTTON = "See who paid";
+export const WHO_PAID_SHOWN = "Shown below";
 export const HOW_IT_WORKS_LINK = "How the covered loan works";
 export const HOW_IT_WORKS_HREF = "/how-it-works";
 
@@ -277,19 +278,21 @@ export function costMessage(
   return `${step} would cost about ${testXlm(figures.needed)} test XLM. The network allows at most ${Math.floor(Number(figures.available) / 10_000_000)} for one transaction. ${outcome}`;
 }
 
+/** How long a step usually takes. The button counts the seconds in its place once it takes a while. */
+export const STEP_RANGE = "5 to 30 seconds";
 /** What the page is doing right now, shown on the button that started it. */
 export const BUSY_TEXT = {
   start: "Starting...",
   fund: "1 of 2: getting test funds",
   open: "2 of 2: opening both loans",
-  freeze: "Freezing, about 10 seconds...",
-  take_back: "Taking back, about 10 seconds...",
-  close: "Closing, about 10 seconds...",
-  close_due: "Closing, about 20 seconds...",
+  freeze: `Freezing, ${STEP_RANGE}...`,
+  take_back: `Taking back, ${STEP_RANGE}...`,
+  close: `Closing, ${STEP_RANGE}...`,
+  close_due: `Closing, ${STEP_RANGE}...`,
   direct: "Asking the network...",
   repay: "Repaying...",
-  collect: "Paying the buyer, about 10 seconds...",
-  lift: "Lifting the freeze, about 25 seconds...",
+  collect: `Paying the buyer, ${STEP_RANGE}...`,
+  lift: `Lifting the freeze, ${STEP_RANGE}...`,
 } as const;
 export type BusyStep = keyof typeof BUSY_TEXT;
 

@@ -181,6 +181,7 @@ test("a visitor lends and takes it out again", async ({ page }) => {
   await press(page, "Lend 2,500.00 test dollars");
   await expect(balance(page, "Lent")).toContainText("+2,500.00");
   await reloaded(page, "Your deposit");
+  await expect(main(page)).toContainText("You have 7,500.00");
   await main(page).getByRole("radio", { name: "Take out" }).check();
   await main(page).getByRole("button", { name: "Max" }).click();
   await press(page, /^Take out 2,500\.00/);
@@ -270,6 +271,24 @@ test("a failed step says why, sends nothing twice and can be pressed again", asy
   await button.dblclick();
   await expect(main(page).getByRole("heading", { name: /You owe/ })).toBeVisible();
   expect(await page.evaluate(async () => (await window.perihelionFake!.state()).loans.length)).toBe(1);
+});
+
+test("on a phone without an account, a tab and a missing wallet both answer on the screen", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto(APP);
+  await expect(main(page)).not.toContainText("Reading the test network");
+  for (const name of ["Lend", "Back a loan", "Issuer", "My positions", "Borrow"]) {
+    await page.evaluate(() => scrollTo({ top: 0 }));
+    await tab(page, name);
+    await expect(page.locator(".app-title").getByRole("heading"), name).toBeInViewport({ ratio: 1 });
+  }
+  await page.goto(APP);
+  await expect(main(page).getByRole("button", { name: START }).first()).toBeVisible();
+  await page.evaluate(() => window.perihelionFake!.fail("connectFreighter", "wallet-missing"));
+  await main(page).getByRole("button", { name: /^Use my Varial/ }).click();
+  await expect(notice(page)).toContainText("There is no Varial");
+  await expect(notice(page).getByRole("link", { name: /^Get Varial/ })).toHaveAttribute("href", "https://varialwallet.com/");
+  await expect(notice(page)).toBeInViewport({ ratio: 1 });
 });
 
 test("a reload in the middle of a step says so, then says how it went", async ({ page }) => {
@@ -400,6 +419,11 @@ test("transactions that are still being read are not called none", async ({ page
 
 test("a wrong amount is put right with one press", async ({ page }) => {
   await start(page);
+  await expect(main(page)).toContainText("You pay back 800.00 plus a little interest.");
+  await main(page).getByRole("textbox", { name: "You borrow" }).fill("999999");
+  await expect(main(page)).toContainText("One loan can be 8,000.00 at most.");
+  await expect(main(page)).toContainText("You pay back what you borrowed plus a little interest.");
+  for (const amount of ["999,999.00", "1,249,998.75"]) await expect(page.locator("body")).not.toContainText(amount);
   await main(page).getByRole("textbox", { name: "You borrow" }).fill("9000");
   await expect(main(page)).toContainText("One loan can be 8,000.00 at most.");
   await main(page).getByRole("button", { name: "Use 8,000.00" }).click();

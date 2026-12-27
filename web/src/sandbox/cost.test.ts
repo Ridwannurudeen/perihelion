@@ -66,7 +66,10 @@ function standIn(options: {
   let seat: SeatView | null = null;
   const server = {
     getLatestLedger: async () => ({ sequence: 100, closeTime: String(NOW) }),
-    getAccount: async (address: string) => new Account(address, "5"),
+    getAccount: async (address: string) => {
+      if (address !== key.address) throw new Error(`Account not found: ${address}`);
+      return new Account(address, "5");
+    },
     getAccountEntry: async () => {
       if (options.entryDown) throw new Error("fetch failed");
       return accountEntry(balance);

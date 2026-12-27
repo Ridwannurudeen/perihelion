@@ -26,7 +26,7 @@ The issuer already expects this use. Its [WTGXX FAQ](https://dataspanapi.wisdomt
 
 **Spiko** is larger still (nine funds, about $2.4 billion on Stellar at the 19 December [rwa.xyz](https://app.rwa.xyz/networks/stellar) check), but its tokens use a Soroban permission manager and redemption manager rather than the classic issuer flags Perihelion reads. Supporting Spiko needs a dedicated adapter and tests against its contracts, described in [docs/issuer-integration.md](issuer-integration.md). It is not supported today.
 
-**What backs this today.** The behaviour of the loan is shown by local tests against Blend's own contract files (`gates/src/audit.rs`, `gates/src/attacks.rs`, `gates/src/covered.rs`); [docs/conformance.md](conformance.md) has the test names and results. The market is [live on public testnet](testnet/covered-market.md) with test assets and our own accounts. Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
+**What backs this today.** The behaviour of the loan is shown by local tests against Blend's own contract files (`gates/src/audit.rs`, `gates/src/attacks.rs`, `gates/src/covered.rs`); [docs/conformance.md](conformance.md) has the test names and results. The market is [live on public testnet](testnet/covered-market.md) with test assets and our own accounts. Covered loans have run on it, among them one repaid, one closed after a liquidation auction, one frozen and one taken back.
 
 ## 2. Reserve-provider decision sheet
 

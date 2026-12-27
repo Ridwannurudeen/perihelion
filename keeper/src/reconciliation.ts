@@ -49,7 +49,6 @@ import {
   type DeploymentOverrides,
   type KeylessDeployment,
   type LedgerObserver,
-  type NetworkName,
   type ReadResult,
 } from "./reads.js";
 
@@ -1929,7 +1928,6 @@ function buildLoan(
   const outstanding = raw.outstanding;
   const borrowerGated = raw.borrowerGated;
   const gatedBalance = raw.gatedBalance;
-  const cashBalance = raw.cashBalance;
   const orphansPendingSync = orphansFrom(outstanding, raw.noteCollateral);
   const collateralDepositEvent =
     loan.collateralAmount > 0n

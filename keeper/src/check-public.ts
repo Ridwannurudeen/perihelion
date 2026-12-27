@@ -38,7 +38,6 @@ import {
   createVerifyDeps,
   decodeContractInvocations,
   decodeEnvelopeSource,
-  decodeTransactionMeta,
   fetchHorizonTransaction,
   readArchivedReceipt,
   readReleaseWasmHashes,

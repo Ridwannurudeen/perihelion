@@ -108,7 +108,7 @@ describe("the public loans at the top of the console", () => {
 
   it("links to the full page only for a loan that has one, and says when steps are left out", () => {
     expect(render("ESCROW-keeper")).not.toContain('href="/app?loan=');
-    const liquidated = render("ESCROW-liquidated", [loan("liquidated", "Liquidated loan", "d")]);
+    const liquidated = render("ESCROW-liquidated", [loan("liquidated", "Loan closed after an auction", "d")]);
     expect(liquidated).toContain("The loan&#x27;s own page lists 4 more steps.");
   });
 

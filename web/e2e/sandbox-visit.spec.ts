@@ -51,9 +51,9 @@ for (const size of [{ width: 1280, height: 800 }, PHONE]) {
     for (const label of [
       "2 of 2: opening both loans",
       "Freeze the shares",
-      "Freezing, about 10 seconds...",
+      "Freezing, 5 to 30 seconds...",
       "Close both loans",
-      "Closing, about 10 seconds...",
+      "Closing, 5 to 30 seconds...",
     ].slice(size === PHONE ? 1 : 0)) {
       await expect(main(page)).toHaveText(label);
       expect((await main(page).boundingBox())!.y).toBe(top);
@@ -135,7 +135,7 @@ test("the person who closes a loan is told that they did", async ({ page, contex
   const closer = await context.newPage();
   await closer.goto(`/try?close=${onlyLoan().escrow}`);
   await press(closer, "Close this loan");
-  await expect(closer.getByRole("button", { name: "Closing, about 20 seconds..." })).toBeVisible();
+  await expect(closer.getByRole("button", { name: "Closing, 5 to 30 seconds..." })).toBeVisible();
   await expect(closer.getByRole("heading", { name: "You closed this loan" })).toBeVisible();
   await expect(closer.getByRole("heading", { name: "Close this loan" })).toHaveCount(0);
 });
@@ -186,7 +186,7 @@ test("after both loans have closed no sentence is left over from before", async 
   chain.stepMs = 600;
   await page.reload();
   await press(page, "Close both loans");
-  await expect(main(page)).toHaveText("Closing, about 20 seconds...");
+  await expect(main(page)).toHaveText("Closing, 5 to 30 seconds...");
   await press(page, "See who paid");
   await expect(page.locator(".sandbox-intro")).not.toContainText("Freeze the shares");
   await expect(page.locator(".sandbox-meta")).toContainText("A loan started on this page is due 60 seconds after it starts");

@@ -1,10 +1,8 @@
-import { Buffer } from "buffer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Account,
   Address,
   BASE_FEE,
-  Contract,
   Keypair,
   Operation,
   SorobanDataBuilder,

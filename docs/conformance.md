@@ -2,7 +2,7 @@
 
 **Status:** an executable reference suite and a **proposed integration practice** for restricted-collateral lending on unmodified Blend v2. It has **no official Stellar standard or SEP status**; it is not a ratified test suite, certification or issuer approval.
 
-The suite answers nine integration questions plus the matched comparisons with a direct-collateral loan. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The covered market is [live on public testnet](testnet/covered-market.md). Covered loans have run on it, among them one repaid, one liquidated, one frozen and one taken back.
+The suite answers nine integration questions plus the matched comparisons with a direct-collateral loan. Every result below is a **local gate test** against Blend v2's unmodified wasm pinned in `blend-wasm/` unless marked otherwise. The covered market is [live on public testnet](testnet/covered-market.md). Covered loans have run on it, among them one repaid, one closed after a liquidation auction, one frozen and one taken back.
 
 ## 1. The questions an issuer or lending protocol can ask
 

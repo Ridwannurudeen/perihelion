@@ -49,7 +49,7 @@ describe("status page plan and evidence states", () => {
     expect(html).toContain(
       "Four covered loans on a new pool with a more precise price feed",
     );
-    expect(html).toContain("one repaid, one liquidated, one with its shares frozen, one with its shares taken back.");
+    expect(html).toContain("one repaid, one closed after an auction, one with its shares frozen, one with its shares taken back.");
     expect(html).toContain("after the reserve unlock");
     expect(html).toContain("about 24 hours after the redemption request");
     expect(html).not.toContain("26 Dec");
@@ -157,7 +157,7 @@ describe("status page plan and evidence states", () => {
     expect(html).not.toContain("26 Dec 2026");
     expect(html).not.toContain('<th scope="row">26 Dec</th>');
     expect(html).toContain(
-      "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, liquidated, frozen and taken back.",
+      "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, closed after an auction, frozen and taken back.",
     );
     expect(html).toContain(
       "We deployed that code ourselves, including the pool factory and backstop.",
@@ -297,7 +297,7 @@ describe("status page plan and evidence states", () => {
     );
     expect(html).not.toContain("After the request");
     expect(html).toContain(
-      "Repaid and liquidated loans: 1 of 2 checks passed, and the redemption is still open. Frozen and taken-back loans: 1 of 1 passed.",
+      "Loans repaid and closed after an auction: 1 of 2 checks passed, and the redemption is still open. Frozen and taken-back loans: 1 of 1 passed.",
     );
   });
 });

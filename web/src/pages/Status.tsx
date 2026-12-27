@@ -244,7 +244,7 @@ export default function Status({
     publicLoans > 0
       ? publicLoanSentence(publicLoans)
       : isFresh
-        ? "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, liquidated, frozen and taken back."
+        ? "The market has been live since 23 December 2026. No covered loan has run on it yet. Four are next: repaid, closed after an auction, frozen and taken back."
         : publicLoanSentence(publicLoans);
   const redemptionDone =
     publicLoanEvidence &&
@@ -255,7 +255,7 @@ export default function Status({
   const verifier = publicLoanEvidence ? loanEvidence.evidence?.verifier : null;
   const verifierResults = verifier
     ? [
-        `Repaid and liquidated loans: ${verifier.demo.checks.passed} of ${verifier.demo.checks.total} checks passed${
+        `Loans repaid and closed after an auction: ${verifier.demo.checks.passed} of ${verifier.demo.checks.total} checks passed${
           verifier.demo.pending ? ", and the redemption is still open" : ""
         }.`,
         `Frozen and taken-back loans: ${verifier.issuer.checks.passed} of ${verifier.issuer.checks.total} passed.`,
@@ -518,8 +518,8 @@ export default function Status({
     planRows.push([
       "Next",
       isFresh
-        ? "Four covered loans on this pool with its 14-decimal price feed: one repaid, one liquidated, one with its shares frozen, one with its shares taken back."
-        : "Four covered loans on a new pool with a more precise price feed (at least 14 decimal places) that we deploy ourselves from Blend's standard v2 code: one repaid, one liquidated, one with its shares frozen, one with its shares taken back.",
+        ? "Four covered loans on this pool with its 14-decimal price feed: one repaid, one closed after an auction, one with its shares frozen, one with its shares taken back."
+        : "Four covered loans on a new pool with a more precise price feed (at least 14 decimal places) that we deploy ourselves from Blend's standard v2 code: one repaid, one closed after an auction, one with its shares frozen, one with its shares taken back.",
     ]);
   }
   if (!redemptionDone) {
