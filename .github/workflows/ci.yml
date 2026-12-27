@@ -86,6 +86,7 @@ jobs:
       - run: python3 scripts/test_quote_terms.py
       - run: bash scripts/test-read-retry.sh
       - run: bash scripts/test-run-guards.sh
+      - run: node --test scripts/open/*.test.mjs
       - run: bash keeper/test/keeper-run.test.sh
 
   keeper:
