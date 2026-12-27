@@ -58,7 +58,7 @@ More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-
 
 **We expect the need to be largest where shares are slow to cash out.** We found two private credit funds launched for Stellar:
 
-- **VALTS**, launched in October 2026, is the slow one. It [expects to let investors cash out once a quarter, within limits](https://www.businesswire.com/news/home/20261015059060/en/), and its tokens have no public secondary market. We did not find the token on the public ledger, so we have not checked that our contracts fit it.
+- **VALTS**, launched in October 2026, is the slow one. It [expects to let investors cash out once a quarter, within limits](https://www.crypto-reporter.com/newsfeed/victory-park-capital-and-tradable-launch-valts-tokenizing-access-to-asset-backed-credit-132476/), and its tokens have no public secondary market. We did not find the token on the public ledger, so we have not checked that our contracts fit it.
 - **WisdomTree's CRDT** offers daily liquidity and [pays redemptions two days later](https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of), so the wait is short. Its token has the freeze and take-back controls our contracts are built for. On 27 December 2026, 48 of the 49 approved accounts that hold it could sign a loan alone ([scan](scripts/market/holder-scan-crdt-2026-12-27.json)). It is tiny on Stellar: about 36,000 shares, three quarters of them in one account.
 
 A buyer of slow shares would have to hold them, so it would want a larger discount than in our example. Neither issuer has joined, and we have asked no holder yet.

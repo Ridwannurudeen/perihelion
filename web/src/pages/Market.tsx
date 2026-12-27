@@ -173,7 +173,7 @@ export default function Market({
           </strong>{" "}
           We found two private credit funds launched for Stellar. VALTS, from
           October 2026,{" "}
-          <a href="https://www.businesswire.com/news/home/20261015059060/en/">
+          <a href="https://www.crypto-reporter.com/newsfeed/victory-park-capital-and-tradable-launch-valts-tokenizing-access-to-asset-backed-credit-132476/">
             expects to let investors cash out once a quarter, within limits
           </a>
           . We did not find its token on the public ledger, so we have not
