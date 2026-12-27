@@ -26,7 +26,7 @@ GATED means the issuer's shares and NOTE our receipt for them. The escrow is the
 
 ### Earnings
 
-- **Repaid.** The buyer gets exactly its reserve back and no GATED, so the core contracts leave it with zero (`open_then_borrower_repays_gets_gated_back_buyer_gets_reserve`). In a local test the locked cash was a vault share that [earned while it waited](yield-cash.md); it is not on testnet.
+- **Repaid.** The buyer gets exactly its reserve back and no GATED, so the core contracts leave it with zero (`open_then_borrower_repays_gets_gated_back_buyer_gets_reserve`). In a local test and in two testnet loans the locked cash was a token that [gained value while it waited](yield-cash.md).
 - **Settled.** The buyer gives up the part of the reserve that repays Blend. It receives the rest, plus the GATED that no bidder took. If the loan has no Blend debt left at settlement, that GATED goes to the borrower instead.
 - **The gain is the discount.** In the tests the buyer spends 850 USDC and receives 1,000 GATED. At the mock price of 0.90 that is worth 900 USDC, a margin of 50 USDC. This is a paper valuation before risk, expenses and the cost of idle cash; it is not a guaranteed return, and it depends on the price of GATED at claim time.
 - **Fees.** The core contracts have no fee, spread, origination fee or performance fee. The only charge is the borrower's premium in the experimental [`reserve-quote`](#experimental-quoted-reserve).

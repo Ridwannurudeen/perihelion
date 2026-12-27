@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "network": "testnet",
+  "contracts": {
+    "desk": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+    "cover": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+    "pool": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+    "note": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+    "share": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+    "cash": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+    "plain": "CA67ZAHS6JUCXBF7JD6XUSWJXTZBA55LRW2EGIZUQNOYFSRXFIZHK2ZT",
+    "oracle": "CCRXPKMIV5LKYA2QUN5R7L54LBVHJUZMIDMJDMNJS62GXAYDVIZWPTOQ",
+    "window": "CAJNLIQENC7LJGTUIOIGWZRAB2LUS3VRZHW2FQR46MY46ZPSIX37DAFA"
+  },
+  "assets": {
+    "cash": {
+      "code": "TESTEARN",
+      "issuer": "GA65DPEIVHSU2DTNM6JJPC6NRY2UYIUKPU5T6DZPQ3INA73QE4XEVVRB"
+    },
+    "plain": {
+      "code": "TESTUSD",
+      "issuer": "GA65DPEIVHSU2DTNM6JJPC6NRY2UYIUKPU5T6DZPQ3INA73QE4XEVVRB"
+    },
+    "share": {
+      "code": "TESTSHARE",
+      "issuer": "GD7KWMLXGROKDOWRXONIYGGDT3YKAK7XJ2CWSZ6WUPV5SCMQWRHNKCBG"
+    }
+  },
+  "feed": {
+    "start": "2026-12-27T10:11:20Z",
+    "rule": "The cash is worth 1.00 at the start and rises by 4% of that a year with the ledger clock, a rate we chose. The shares stay at 1.00."
+  },
+  "loans": {
+    "A": {
+      "escrow": "CBJIDU2GZLZVL2P2N6NJUA5H56PGCJRZGXWMIEN4XOIEVWXC6FD5ZKO7",
+      "borrower": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z",
+      "buyer": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC",
+      "closedBy": "GAFWYFCP4KZF52Y5FQF3BWZ7YTBNEBPS7RPMJAKT7MKAW454SO55FHFW",
+      "closing": "settled from the locked cash after all its shares were taken back",
+      "shares": "10000.0000000",
+      "borrowed": "8000.0000000",
+      "locked": "10000.0000000",
+      "fee": "0.0228311",
+      "termSeconds": 3600,
+      "due": "2026-12-27T11:56:25Z",
+      "feedPrice": {
+        "open": {
+          "price": "1.00000280948756",
+          "time": "2026-12-27T10:48:15Z"
+        },
+        "close": {
+          "price": "1.00000802257737",
+          "time": "2026-12-27T11:56:45Z"
+        },
+        "exchange": {
+          "price": "1.00000814307458",
+          "time": "2026-12-27T11:58:20Z"
+        }
+      },
+      "collected": "1999.9895252",
+      "plainPaid": "2000.0058112",
+      "transactions": {
+        "ask": {
+          "hash": "be2dd9241efc7362f73e2737eaef08bfe9b614eb919502b231763f2f819207be",
+          "ledger": 6468944,
+          "time": "2026-12-27T10:46:20Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "back": {
+          "hash": "03b4dffb41ddaaa964fffce38b0258a1e97e3aa4a33194b3d2a62cee62bd0815",
+          "ledger": 6468947,
+          "time": "2026-12-27T10:46:35Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        },
+        "draw": {
+          "hash": "c6e9fb30c60f412598b0fcf2931351675ad75dc13788da4b07a7cfe14c6f60aa",
+          "ledger": 6468967,
+          "time": "2026-12-27T10:48:15Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "take_back": {
+          "hash": "f544d2433b10f26571b510709337bdc2735b3622e3b842519f24cae1fda6fb7f",
+          "ledger": 6468970,
+          "time": "2026-12-27T10:48:30Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "settle": {
+          "hash": "cdbcb3030ff61dada8d6a8c03044b44b25d5d7602e76d086d336df71a9332e34",
+          "ledger": 6469789,
+          "time": "2026-12-27T11:56:45Z",
+          "source": "GAFWYFCP4KZF52Y5FQF3BWZ7YTBNEBPS7RPMJAKT7MKAW454SO55FHFW"
+        },
+        "collect": {
+          "hash": "e52a21377833e8d2f483321aec6d196e6132f6b0d0da8c8b099e1f4c13b0533b",
+          "ledger": 6469804,
+          "time": "2026-12-27T11:58:00Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        },
+        "exchange": {
+          "hash": "d619fc72733b77650af1b64113e5cfd73ef371f5e85b8875f53b372b5950b407",
+          "ledger": 6469808,
+          "time": "2026-12-27T11:58:20Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        }
+      },
+      "takeBack": {
+        "shares": "10000.0000000",
+        "requestedBy": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z",
+        "carriedOutBy": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+        "note": "The borrower asked for it and signed. The practice desk, which stands in for the issuer, carried it out."
+      },
+      "debtPaidFromLockedCash": "8000.0104748"
+    },
+    "B": {
+      "escrow": "CBHA2XT5RUPYDXB3L6DAW354Q5VITVQVTWP43RNK5XV2S6IIQ5FNHATX",
+      "borrower": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z",
+      "buyer": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC",
+      "closedBy": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z",
+      "closing": "repaid by the borrower",
+      "shares": "10000.0000000",
+      "borrowed": "8000.0000000",
+      "locked": "10000.0000000",
+      "fee": "0.5479453",
+      "termSeconds": 86400,
+      "due": "2026-12-28T10:59:40Z",
+      "feedPrice": {
+        "open": {
+          "price": "1.00000296169457",
+          "time": "2026-12-27T10:50:15Z"
+        },
+        "close": {
+          "price": "1.00000825088787",
+          "time": "2026-12-27T11:59:45Z"
+        },
+        "exchange": {
+          "price": "1.00000856164383",
+          "time": "2026-12-27T12:03:50Z"
+        }
+      },
+      "collected": "10000.0000000",
+      "plainPaid": "10000.0856164",
+      "transactions": {
+        "ask": {
+          "hash": "3f13f55e4071fba4c134a4caf5e08d48962d5d774f096e9610f2d7f4d8540201",
+          "ledger": 6468983,
+          "time": "2026-12-27T10:49:35Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "back": {
+          "hash": "a9dc844bef3aee5302f30ea825809fe26b7432873b4a4d3449763b02f7ad6514",
+          "ledger": 6468985,
+          "time": "2026-12-27T10:49:45Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        },
+        "draw": {
+          "hash": "55e7420eebdc6054ee91390f924c575d90c23dd79f18e6d760696c7ec81ff8e7",
+          "ledger": 6468991,
+          "time": "2026-12-27T10:50:15Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "repay": {
+          "hash": "9bb6a78d9c5435b411171ed09e8ca41763cfe25b767b70fee38260e26889d877",
+          "ledger": 6469825,
+          "time": "2026-12-27T11:59:45Z",
+          "source": "GC2B6JB2K7T3TKMMZJ7GNUMUVBY4NKI3Q35IANHDZHSBSL7PPGUDZQ3Z"
+        },
+        "collect": {
+          "hash": "d16a5d2e6a6881dcc1395896b3efd4c7061f8c9fe3c78b54dd40c4d777d86d06",
+          "ledger": 6469830,
+          "time": "2026-12-27T12:00:10Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        },
+        "exchange": {
+          "hash": "6221e8dd1fddd4bb1375bcd844cb452764d4972e3f64c9e89bf37c572d26e574",
+          "ledger": 6469874,
+          "time": "2026-12-27T12:03:50Z",
+          "source": "GCPO2DQKXA3MI43OPY67YHSCUXZP2NOG37Z3VRXA5UCLMCNO4LOWWCZC"
+        }
+      },
+      "collectedWorthAtOpen": "10000.0296169"
+    }
+  }
+}

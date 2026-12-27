@@ -403,7 +403,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── judges.md                   one-screen guide for a judge
 │   ├── submission.md               submission text
 │   ├── loan-evidence.md            format of the site's loan evidence file
-│   ├── yield-cash.md               locked cash that earns while it waits: local test and limits
+│   ├── yield-cash.md               locked cash that earns while it waits: two testnet loans, local test, limits
 │   ├── price-feed.md               the guarded price feed, one public testnet run
 │   ├── price-panel-format.md       format of the price panel's data
 │   ├── quote-loans-format.md       format of the paid loans' data

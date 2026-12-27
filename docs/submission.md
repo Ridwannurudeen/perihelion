@@ -63,7 +63,7 @@ Locking a buyer's cash first is an old idea. We found no other project on any ch
 - [Standby (kunal-drall)](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled until the pause is lifted.
 - [Covenant](https://github.com/jemaa3/covenant) stops the issuer from freezing a pool it protects, and makes it repay the lender before it can take shares back. The issuer has to set up its pool or its Blend adapter, and no buyer's cash is locked ahead.
 
-The same search found no other Blend market with all three differences above. The price is capital: at least one USDC stays locked for every USDC borrowed. In a [local test](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) that cash was a token that gains value while it waits, and the loan still closed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
+The same search found no other Blend market with all three differences above. The price is capital: at least one USDC stays locked for every USDC borrowed. [On testnet](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) that cash was a test dollar that gains value as it waits, and both loans closed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
 
 ## Limits
 

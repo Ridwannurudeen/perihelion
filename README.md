@@ -145,7 +145,7 @@ Its buttons send real testnet transactions, like the live site's.
 ## Limits
 
 - Lenders can still lose money. The locked cash covers a freeze or a take-back, not everything. A late auction fill can cost Blend's backstop the whole loan. A stranger with USDC, or NOTE from a liquidation, can default on purpose, empty the backstop, which cannot be refilled, and take part of the lenders' money. New loans then stop; open covered loans still close. Our keeper, a bot that closed one public loan after its due time, does not prevent this. [Details and tests](SECURITY.md#operational-and-issuer-limits).
-- The cash is locked one to one: at least one USDC waits for every USDC borrowed. In a [local test](docs/yield-cash.md) that cash was a token that gains value while it waits, and the loan still closed.
+- The cash is locked one to one: at least one USDC waits for every USDC borrowed. In [two testnet loans](docs/yield-cash.md) that cash was a test dollar that gains value while it waits, and both loans closed.
 - Testnet only, with test assets and a mock price. The recorded loans used our own accounts. No real issuer, buyer or lender has joined.
 - In the app either side of a loan may give the issuer's order on it; a real issuer decides alone. A drill moves the price for one loan only; a real fall hits everyone. Our setup accounts [can still sign](docs/reference.md#the-practice-markets).
 - No outside or human audit. AI agents reviewed the code on 19 December 2026, and it has changed since. [Not production-ready](SECURITY.md).
