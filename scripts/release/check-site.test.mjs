@@ -671,6 +671,17 @@ test("fails when a testnet explorer link uses the public explorer", async () => 
   assertFailure(result, /explorer link https:\/\/stellar\.expert\/explorer\/public\/tx\/.* does not point to the Stellar testnet explorer/);
 });
 
+test("allows a main-network explorer link to an asset page only", async () => {
+  const asset = await run({
+    appJs: `${defaultAppJs()}\nconst asset = "https://stellar.expert/explorer/public/asset/SPX-";\n`,
+  });
+  assert.deepEqual(asset.failures, []);
+  const contract = await run({
+    appJs: `${defaultAppJs()}\nconst bad = "https://stellar.expert/explorer/public/contract/";\n`,
+  });
+  assertFailure(contract, /does not point to the Stellar testnet explorer/);
+});
+
 test("fails a covered-loan claim without verified evidence", async () => {
   const result = await run({
     routeHtml: (route, html) =>

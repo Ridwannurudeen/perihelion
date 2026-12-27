@@ -702,12 +702,15 @@ export async function checkSite(baseUrl, options = {}) {
     fail(`transaction hash ${token} shown in ${labels.join(", ")} is not in any served deployment or evidence file or recorded testnet evidence`);
   }
 
-  // Phase 7: testnet explorer links.
+  // Phase 7: testnet explorer links. Asset pages of real assets are on the main network.
   const badExplorer = new Map();
   for (const source of textSources) {
     for (const match of source.text.matchAll(/https?:\/\/stellar\.expert\/[A-Za-z0-9._~\/$-]*/g)) {
       const found = match[0];
-      if (!found.startsWith("https://stellar.expert/explorer/testnet")) {
+      if (
+        !found.startsWith("https://stellar.expert/explorer/testnet") &&
+        !found.startsWith("https://stellar.expert/explorer/public/asset/")
+      ) {
         const list = badExplorer.get(found) ?? [];
         if (!list.includes(source.label)) list.push(source.label);
         badExplorer.set(found, list);
