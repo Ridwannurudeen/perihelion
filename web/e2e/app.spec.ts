@@ -132,6 +132,30 @@ test("a freeze turns the loan cold, and the locked cash pays the lenders", async
   await expect(loan(page)).toContainText("Lenders paid in full");
 });
 
+test("a button works from the moment it appears, while the history is still being read", async ({ page, context }) => {
+  let saved: string | null = null;
+  await context.exposeFunction("perihelionFakeLoad", async () => {
+    await new Promise((done) => setTimeout(done, 250));
+    return saved;
+  });
+  await context.exposeFunction("perihelionFakeSave", (state: string) => {
+    saved = state;
+  });
+  await start(page);
+  await press(page, /^Borrow 800/);
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => {
+      const next = [...document.querySelectorAll<HTMLElement>("main button")].find(({ innerText }) => innerText === "Let the locked cash pay");
+      if (!next) return;
+      seen.disconnect();
+      next.click();
+    });
+    seen.observe(document.body, { childList: true, subtree: true });
+  });
+  await main(page).getByRole("button", { name: "Freeze the shares" }).click();
+  await expect(notice(page)).toContainText("You keep the 800.00 test dollars");
+});
+
 test("a lifted freeze, a repay under a freeze, and shares taken away", async ({ page }) => {
   await start(page, "/app?fake&tab=issuer");
   await press(page, "Open a practice loan to freeze");

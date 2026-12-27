@@ -154,8 +154,10 @@ export function MarketProvider({
   /** The step an earlier page had sent, until its result is known. */
   const leftOpen = useRef<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  /** `onShown` runs with the new state on the page, before the slower history is read. */
+  const refresh = useCallback(async (onShown?: () => void) => {
     const turn = ++started.current;
+    const ownStep = running.current;
     let next: Snapshot;
     try {
       next = await withLimit(chain.read(new URLSearchParams(location.search).get("ask")));
@@ -165,16 +167,17 @@ export function MarketProvider({
       readAt.current = Date.now();
       setSnapshot(next);
       setStale(false);
+      onShown?.();
     } catch {
       if (turn >= shown.current) setStale(true);
       return;
     }
     const past = chain.kind ? await withLimit(chain.history()).catch(() => null) : [];
-    setHistory(past);
+    if (turn === shown.current) setHistory(past);
     const before = leftOpen.current;
     leftOpen.current = next.pending?.hash ?? null;
     // A step pressed on this page says itself how it went.
-    if (!before || leftOpen.current || running.current || !chain.kind) return;
+    if (!before || leftOpen.current || ownStep || running.current || !chain.kind) return;
     const landed = past?.some(({ hash }) => hash === before);
     setNotice({
       tone: landed ? "good" : "info",
@@ -247,19 +250,25 @@ export function MarketProvider({
           detail: error instanceof Error ? error.message : String(error),
         };
       }
-      await refresh();
-      running.current = false;
-      setBusy(null);
-      setNotice(
-        result.ok
-          ? { tone: "good", text: said, hash: result.hash || null, detail: null }
-          : {
-              tone: result.kind === "already-ended" || result.kind.startsWith("wallet-") ? "info" : "bad",
-              text: failureText(result.kind, key, result.detail),
-              hash: result.hash,
-              detail: result.kind === "refused" ? result.detail : null,
-            },
-      );
+      let ended = false;
+      const end = () => {
+        if (ended) return;
+        ended = true;
+        running.current = false;
+        setBusy(null);
+        setNotice(
+          result.ok
+            ? { tone: "good", text: said, hash: result.hash || null, detail: null }
+            : {
+                tone: result.kind === "already-ended" || result.kind.startsWith("wallet-") ? "info" : "bad",
+                text: failureText(result.kind, key, result.detail),
+                hash: result.hash,
+                detail: result.kind === "refused" ? result.detail : null,
+              },
+        );
+      };
+      await refresh(end);
+      end();
       return result.ok;
     },
     [refresh],
