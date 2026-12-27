@@ -1,0 +1,821 @@
+{
+  "markets": {
+    "earn": {
+      "assets": {
+        "cash": {
+          "code": "TESTEARN",
+          "issuer": "GA65DPEIVHSU2DTNM6JJPC6NRY2UYIUKPU5T6DZPQ3INA73QE4XEVVRB"
+        },
+        "plain": {
+          "code": "TESTUSD",
+          "issuer": "GA65DPEIVHSU2DTNM6JJPC6NRY2UYIUKPU5T6DZPQ3INA73QE4XEVVRB"
+        },
+        "share": {
+          "code": "TESTSHARE",
+          "issuer": "GD7KWMLXGROKDOWRXONIYGGDT3YKAK7XJ2CWSZ6WUPV5SCMQWRHNKCBG"
+        }
+      },
+      "contracts": {
+        "backstop": "CCNIZPXTO2TMTEE6HYB3UJXFKIQ37T2Q22GFLIAIOGTFNNBMP2UMESSY",
+        "backstopDollar": "CAI6UU2K4PZ7K3G4WJNHZNOCMJGVK7QC5JAWBYD2KVDTCXJVCQPBRYL7",
+        "blnd": "CBJRPIABWZX4UF2IBJ7JLBJPEMOFK6BABAUJRDLKU7NFZY2F7JJBLVGF",
+        "cash": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+        "comet": "CDHGE5GYOIV6B7GGT7PIYTZ5XUDDADHQKOC4HGTY4IWQKNQBNGML527O",
+        "controller": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+        "controllerWasmHash": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522",
+        "cover": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+        "coveredEscrowWasmHash": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8",
+        "desk": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+        "deskWasmHash": "006d308ef3581bda6e04d0f4c460018e1f48908fa7d62296dace03adf4161f33",
+        "emitter": "CCAQSEBCVDRF3IAAVQVT5Z3HZFJH42K3226PZFM44BE6XW54UJDDG54F",
+        "factory": "CC6G5FVTG6KBBP52CWM25PZKUKVFJXPECMIK6P5YEZWWAQB4YY6FXYPF",
+        "governor": "CCQ4DOXGJ7AN25ESPNMOEHCA4TQPBJIIES3JZHU6JSNIFUNXJVLIJOSF",
+        "note": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+        "oracle": "CCRXPKMIV5LKYA2QUN5R7L54LBVHJUZMIDMJDMNJS62GXAYDVIZWPTOQ",
+        "oracleWasmHash": "904f8510e7f1f393094bc726eb4effc84ad3d03ad1e19e6048b97e24effa173a",
+        "plain": "CA67ZAHS6JUCXBF7JD6XUSWJXTZBA55LRW2EGIZUQNOYFSRXFIZHK2ZT",
+        "pool": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+        "poolWasmHash": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+        "reserveQuoteWasmHash": "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8",
+        "share": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+        "window": "CAJNLIQENC7LJGTUIOIGWZRAB2LUS3VRZHW2FQR46MY46ZPSIX37DAFA",
+        "windowWasmHash": "bc91f400fd46881adeaecef728ff11bf2d4b8b42fbb6e826d38a3a7df68696a4"
+      },
+      "deployedLedger": 6468629,
+      "deployer": "GDYJNAUW7MMTYFC6TIRJKLWQ5XKT5IIZNT3XUBZ5L5TSGIMN6U5A55WQ",
+      "exampleTransactions": {
+        "ask": "bb7861bbffa523288a056af7bbd51e37b11f16a87fc2e842d0a28b60780150e2",
+        "back": "d2255414b7dedd2a190d89eafca2d65bf176831d5c6668ff23376fa44d92e2d0",
+        "borrow": "2ead1560f21bf32ed42a199431d5fcbb099a59da3f702c3c3df2dff728bc715f",
+        "close": "e48e65bce01acf01f36d8ebfdb181aec7dfc7b0e89cd2da8c7738fa068facf79",
+        "collect_cash": "c311c670843a3d4ab2b8ddd1c9edf7299570ffe1812b14fd295edd1f619fbe42",
+        "collect_shares": "ee126e7824b3fc7787aaebb631b7ef41f4c24bcd22d98be6ea69595c802110fe",
+        "draw": "9ff085a75c4258335f2ee021ac7a2ff31029ebc3d1bd22178a71070ce26886df",
+        "exchange": "8b6b230072dae44a9d39efd91c8b807c74a97a26599e3427ab6b3026d038b72b",
+        "faucet_other": "d91790dcf326aec00e53f6d93a143b1036c6c741e8398b23fad477e3263fd747",
+        "faucet_second": "4f40c0a68bf6ce8324a321e855db165f0bf794c12cfed51b0927dbfb366023c0",
+        "faucet_visitor": "50ffdb243981ed16436116ed28d86820cee73deba3e2ce8a0df80d6f486aacaf",
+        "freeze": "a7bf0f3d4469897bace645917ced7854d4dda85582123b91d6e5beb98bfef2c9",
+        "house_fund": "fdac37636bb954af25eb85e149b45d8d0751047647c2c46a711b9853b11d2eee",
+        "house_open": "73d6fbd16a186ee15e6ca3c72a1d6dd2d62486d36bdbbae24d9c6dbe604b89b3",
+        "house_repay": "2de92c6701a87690ce2f74ac65ba1dea9eeab419556aadd8118fc93a2a4b3daa",
+        "lend": "be45b72308da8a51775b6cd26fb24330b19230a2620294d8d85b260606fbef96",
+        "repay": "70e6f7025cb4182966050bc9ba070f040a4713286b4e0d4a7e07a14137c71fd0",
+        "unfreeze": "8cd5604036f6360b9ff30bb364a2dfeee40e4675d2121f32e0c50ac34b9d8a7d",
+        "withdraw": "78468c22a4fa5b37c0beb5984ce915848350971605fba8d523dc7cd2c10a4ccc"
+      },
+      "expiresLedger": 9578841,
+      "extendedEntries": {
+        "AAAAB07gbsPqSskaz0AUB2AXVyW1aGBTUVIR2GSo+2w8D3qo": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "4ee06ec3ea4ac91acf40140760175725b5686053515211d864a8fb6c3c0f7aa8"
+        },
+        "AAAAB0OKVSjP8X7eb+UV8JXEPF8VcnrxfQBpcUheUkYufnuJ": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "438a5528cff17ede6fe515f095c43c5f15727af17d006971485e52462e7e7b89"
+        },
+        "AAAAB2Nm2xA8rnIe6NujMRRJFCkTz/wYz/OW+Vz+Z+4SwuUi": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "6366db103cae721ee8dba3311449142913cffc18cff396f95cfe67ee12c2e522"
+        },
+        "AAAAB2zK5kobxpH/dUza7YXRleS6A9N2bB+rjpW4ieUvTwcK": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "6ccae64a1bc691ff754cdaed85d195e4ba03d3766c1fab8e95b889e52f4f070a"
+        },
+        "AAAAB402QPKZxO9m9J4AbQQoOiHdFkpyjhUTzZIxiJn5l3vY": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "8d3640f299c4ef66f49e006d04283a21dd164a728e1513cd92318899f9977bd8"
+        },
+        "AAAAB4jUUaXNgjZOj32hjLlvzuAd2WwscYlAdM2P4N9kwdaX": {
+          "kind": "code",
+          "liveUntil": 9578841,
+          "wasmHash": "88d451a5cd82364e8f7da18cb96fcee01dd96c2c71894074cd8fe0df64c1d697"
+        },
+        "AAAAB4q8KJEwNcB0Ee1dE05r/qtHI9l93U0aIqBgXTXJTRo2": {
+          "kind": "code",
+          "liveUntil": 9578845,
+          "wasmHash": "8abc28913035c07411ed5d134e6bfeab4723d97ddd4d1a22a0605d35c94d1a36"
+        },
+        "AAAAB5BPhRDn8fOTCUvHJutO/8hK09A60eGeYEi5fiTv+hc6": {
+          "kind": "code",
+          "liveUntil": 9578845,
+          "wasmHash": "904f8510e7f1f393094bc726eb4effc84ad3d03ad1e19e6048b97e24effa173a"
+        },
+        "AAAAB6QfxT1nU7bATrFbAhxVBSNmpMjg4hvHJwD0YSZOwTUO": {
+          "kind": "code",
+          "liveUntil": 9578845,
+          "wasmHash": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e"
+        },
+        "AAAAB7yR9AD9Roga3q7O9yj/Eb8tS4tC+7boJtOKOn32hpak": {
+          "kind": "code",
+          "liveUntil": 9578845,
+          "wasmHash": "bc91f400fd46881adeaecef728ff11bf2d4b8b42fbb6e826d38a3a7df68696a4"
+        },
+        "AAAAB8BztiWAOBXWYcB+9GmY1Nxhv0sFphkOkDigf0N0aQsa": {
+          "kind": "code",
+          "liveUntil": 9578849,
+          "wasmHash": "c073b625803815d661c07ef46998d4dc61bf4b05a6190e9038a07f4374690b1a"
+        },
+        "AAAAB8H0UCp1fiXGEfWhWbwasO72QIWtrGxoEj3KZuh/r/vC": {
+          "kind": "code",
+          "liveUntil": 9578849,
+          "wasmHash": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2"
+        },
+        "AAAABgAAAAE6qPEGEtytKIPcX8+TxD7+CjqC6xsPS7O6L+aMK9PH4wAAABQAAAAB": {
+          "contract": "CA5KR4IGCLOK2KED3RP47E6EH37AUOUC5MNQ6S5TXIX6NDBL2PD6H5LR",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAE9/IDy8mgrhL9I/XpKybzyEHerjbRDIzSDXYLKNyoydQAAABQAAAAB": {
+          "contract": "CA67ZAHS6JUCXBF7JD6XUSWJXTZBA55LRW2EGIZUQNOYFSRXFIZHK2ZT",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAER6lNK4/P1bNyyWny1wmJNVX4C6kFg4HpVRzFdNRQeGAAAABQAAAAB": {
+          "contract": "CAI6UU2K4PZ7K3G4WJNHZNOCMJGVK7QC5JAWBYD2KVDTCXJVCQPBRYL7",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAES1aIEaL60mnRDkGtmIA6XSW6xye2iwjzzMc9l8kX38QAAABQAAAAB": {
+          "contract": "CAJNLIQENC7LJGTUIOIGWZRAB2LUS3VRZHW2FQR46MY46ZPSIX37DAFA",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAEyGJvepIDYkcB5MpGQ/Wsq23QVaf1N5ZGfIuGVHqyK+AAAABQAAAAB": {
+          "contract": "CAZBRG66USANREOAPEZJDEH5NMVNW5AVNH6U3ZMRT4RODFI6VSFPQ7KO",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAF7CaIuvLrAunDDaYGbMmx6/FI4Dq8VGVk0cD2PvgrriQAAABQAAAAB": {
+          "contract": "CB5QTIROXS5MBOTQYNUYDGZSNR5PYURYB2XRKGKZGRYD3D56BLVYS5VD",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAAAAAAADNCdT+/ft61xpeX6YofPxzJtrHOd1fZ2AGBHzI7TQeAAAAAE=": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAAAAAAAcum3lRjJxHY33M+Wl+kOnaxRpT6qVtx9O/RoFn0aFXgAAAAE=": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAAAAAAB60wvh5+dD3uVIK+TtJWLqSK5PGg7p758TI931s7uGUgAAAAE=": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAATIYm96kgNiRwHkykZD9ayrbdBVp/U3lkZ8i4ZUerIr4AAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAATqo8QYS3K0og9xfz5PEPv4KOoLrGw9Ls7ov5owr08fjAAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAWm2ydexLimWvLOtG8pPxJhdgLD922ridVL5lVt49ZdNAAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAcsCGZ7vo15gvG7jkc5I7drEjX8Re66FGc6tZa/HuOJKAAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAHRGVjaWRlZAAAAAASAAAAAebPT+mN3giwiXl7zwnECuwNSgUIhOz+OH8Y91JgPpWpAAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABAAAAABAAAAAgAAAA8AAAAIQXBwcm92ZWQAAAASAAAAAcZLCE8uQJ9izL0WovkLmXyC6NNuVeeaKJ3E5BbHg6ELAAAAAQ==": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFM1TXzJUoLKdNWoAvQ6pdGVY6oWI1SAqsWUG1u/j9+BwAAABQAAAAB": {
+          "contract": "CBGNKNPTEVFAWKOTK2QAXUHKS5DFLDVILCGVEAVLCZIG23X6H57AOSQA",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAFTF6ABtm/KF0gKfpWFLyMcVXggCCiYjWqn2lzjRfpSFQAAABQAAAAB": {
+          "contract": "CBJRPIABWZX4UF2IBJ7JLBJPEMOFK6BABAUJRDLKU7NFZY2F7JJBLVGF",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAFptsnXsS4plryzrRvKT8SYXYCw/dtq4nVS+ZVbePWXTQAAABQAAAAB": {
+          "contract": "CBU3NSOXWEXCTFV4WOWRXSSPYSMF3AFQ7XNWVYTVKL4ZKW3Y6WLU3JQ2",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAAA8AAAAHUmVzTGlzdAAAAAAB": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAHUmVzRGF0YQAAAAASAAAAAd4gbkfQCNbX9mh0dJlhfgQOSOo9ci4Onz8SzHvI4GjEAAAAAQ==": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAHUmVzRGF0YQAAAAASAAAAAdhKzGMqPOdib32ZfAYrG5zIpUy/GlSNDvDEpYv4f8rtAAAAAQ==": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUG9zaXRpb25zAAAAAAAAEgAAAAAAAAAAetML4efnQ97lSCvk7SVi6kiuTxoO6e+fEyPd9bO7hlIAAAAB": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUG9zaXRpb25zAAAAAAAAEgAAAAE6qPEGEtytKIPcX8+TxD7+CjqC6xsPS7O6L+aMK9PH4wAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUG9zaXRpb25zAAAAAAAAEgAAAAEyGJvepIDYkcB5MpGQ/Wsq23QVaf1N5ZGfIuGVHqyK+AAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUG9zaXRpb25zAAAAAAAAEgAAAAHLAhme76NeYLxu45HOSO3axI1/EXuuhRnOrWWvx7jiSgAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUG9zaXRpb25zAAAAAAAAEgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUmVzQ29uZmlnAAAAAAAAEgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABAAAAABAAAAAgAAAA8AAAAJUmVzQ29uZmlnAAAAAAAAEgAAAAHeIG5H0AjW1/ZodHSZYX4EDkjqPXIuDp8/Esx7yOBoxAAAAAE=": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAFtJoApKfzhrtlXqtJ2LCsp087RQBymIERiCd1LoJZ62gAAABQAAAAB": {
+          "contract": "CBWSNABJFH6ODLWZK6VNE5RMFMU5HTWRIAOKMICEMIE52S5ASZ5NU4VF",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAG8bpazN5QQv7oVma6/KqKqVN3kExCvP7gmbWBAPMY8WwAAABQAAAAB": {
+          "contract": "CC6G5FVTG6KBBP52CWM25PZKUKVFJXPECMIK6P5YEZWWAQB4YY6FXYPF",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAGBCRAiqOJdoACsKz7nZ8lSfmlb1rz8lZzgSevbvKJGMwAAABQAAAAB": {
+          "contract": "CCAQSEBCVDRF3IAAVQVT5Z3HZFJH42K3226PZFM44BE6XW54UJDDG54F",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAGajL7zdqbJkJ4+A7om5VIhv89Q1oxVoAhxpla0LH6owgAAABQAAAAB": {
+          "contract": "CCNIZPXTO2TMTEE6HYB3UJXFKIQ37T2Q22GFLIAIOGTFNNBMP2UMESSY",
+          "kind": "instance",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAGhwbrmT8DddJJ7WOIcQOTg8KUIJLacnp5MmoLRt01WhAAAABQAAAAB": {
+          "contract": "CCQ4DOXGJ7AN25ESPNMOEHCA4TQPBJIIES3JZHU6JSNIFUNXJVLIJOSF",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAGjd6mIr1asA1Cjex+vvFhqdNMsQNiRsamXtGuDA6ozZwAAABQAAAAB": {
+          "contract": "CCRXPKMIV5LKYA2QUN5R7L54LBVHJUZMIDMJDMNJS62GXAYDVIZWPTOQ",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAAAUAAAAAAAAAAAAAAAE=": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAAAUAAAAAAAAAAQAAAAE=": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578849
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAAAUAAAAAAAAAAgAAAAE=": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAGRXNjcm93AAAAAAASAAAAATIYm96kgNiRwHkykZD9ayrbdBVp/U3lkZ8i4ZUerIr4AAAAAQ==": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAGRXNjcm93AAAAAAASAAAAATqo8QYS3K0og9xfz5PEPv4KOoLrGw9Ls7ov5owr08fjAAAAAQ==": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAGRXNjcm93AAAAAAASAAAAAcsCGZ7vo15gvG7jkc5I7drEjX8Re66FGc6tZa/HuOJKAAAAAQ==": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAQQnV5ZXJMb2FuQ291bnRlcgAAABIAAAAAAAAAAAM0J1P79+3rXGl5fpih8/HMm2sc53V9nYAYEfMjtNB4AAAAAQ==": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAQQnV5ZXJMb2FuQ291bnRlcgAAABIAAAABabbJ17EuKZa8s60byk/EmF2AsP3bauJ1UvmVW3j1l00AAAAB": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABAAAAABAAAAAgAAAA8AAAAQQnV5ZXJMb2FuQ291bnRlcgAAABIAAAABewmiLry6wLpww2mBmzJsevxSOA6vFRlZNHA9j74K64kAAAAB": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHGSwhPLkCfYsy9FqL5C5l8gujTblXnmiidxOQWx4OhCwAAABQAAAAB": {
+          "contract": "CDDEWCCPFZAJ6YWMXULKF6ILTF6IF2GTNZK6PGRITXCOIFWHQOQQWMGY",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHLAhme76NeYLxu45HOSO3axI1/EXuuhRnOrWWvx7jiSgAAABQAAAAB": {
+          "contract": "CDFQEGM656RV4YF4N3RZDTSI5XNMJDL7CF525BIZZ2WWLL6HXDREVQJ3",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHOYnTYcivg/Maf3oxPPb0GMAzwU4XDmnjiLQU2AWmYvgAAABQAAAAB": {
+          "contract": "CDHGE5GYOIV6B7GGT7PIYTZ5XUDDADHQKOC4HGTY4IWQKNQBNGML527O",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAATIYm96kgNiRwHkykZD9ayrbdBVp/U3lkZ8i4ZUerIr4AAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAATqo8QYS3K0og9xfz5PEPv4KOoLrGw9Ls7ov5owr08fjAAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAWm2ydexLimWvLOtG8pPxJhdgLD922ridVL5lVt49ZdNAAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAcZLCE8uQJ9izL0WovkLmXyC6NNuVeeaKJ3E5BbHg6ELAAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAcsCGZ7vo15gvG7jkc5I7drEjX8Re66FGc6tZa/HuOJKAAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAebPT+mN3giwiXl7zwnECuwNSgUIhOz+OH8Y91JgPpWpAAAAAQ==": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHVGDXSgbKTNMqmiuPPp9XEEyXGTbAvkTez+tTnB4DKhgAAABQAAAAB": {
+          "contract": "CDKRQNOSQGZJGNGKU2FOHT5H2XCBGJOGJWYC7EJXWP5NJZYHQDFIMQWF",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAARLVogRovrSadEOQa2YgDpdJbrHJ7aLCPPMxz2XyRffxAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAATIYm96kgNiRwHkykZD9ayrbdBVp/U3lkZ8i4ZUerIr4AAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAATqo8QYS3K0og9xfz5PEPv4KOoLrGw9Ls7ov5owr08fjAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAW0mgCkp/OGu2Veq0nYsKynTztFAHKYgRGIJ3UuglnraAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAWm2ydexLimWvLOtG8pPxJhdgLD922ridVL5lVt49ZdNAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAXsJoi68usC6cMNpgZsybHr8UjgOrxUZWTRwPY++CuuJAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAcsCGZ7vo15gvG7jkc5I7drEjX8Re66FGc6tZa/HuOJKAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAebPT+mN3giwiXl7zwnECuwNSgUIhOz+OH8Y91JgPpWpAAAAAQ==": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHYSsxjKjznYm99mXwGKxucyKVMvxpUjQ7wxKWL+H/K7QAAABQAAAAB": {
+          "contract": "CDMEVTDDFI6OOYTPPWMXYBRLDOOMRJKMX4NFJDIO6DCKLC7YP7FO2DBB",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHeIG5H0AjW1/ZodHSZYX4EDkjqPXIuDp8/Esx7yOBoxAAAABAAAAABAAAAAgAAAA8AAAAKUmVnaXN0ZXJlZAAAAAAAEgAAAAE6qPEGEtytKIPcX8+TxD7+CjqC6xsPS7O6L+aMK9PH4wAAAAE=": {
+          "contract": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHeIG5H0AjW1/ZodHSZYX4EDkjqPXIuDp8/Esx7yOBoxAAAABAAAAABAAAAAgAAAA8AAAAKUmVnaXN0ZXJlZAAAAAAAEgAAAAEyGJvepIDYkcB5MpGQ/Wsq23QVaf1N5ZGfIuGVHqyK+AAAAAE=": {
+          "contract": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHeIG5H0AjW1/ZodHSZYX4EDkjqPXIuDp8/Esx7yOBoxAAAABAAAAABAAAAAgAAAA8AAAAKUmVnaXN0ZXJlZAAAAAAAEgAAAAHLAhme76NeYLxu45HOSO3axI1/EXuuhRnOrWWvx7jiSgAAAAE=": {
+          "contract": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHeIG5H0AjW1/ZodHSZYX4EDkjqPXIuDp8/Esx7yOBoxAAAABQAAAAB": {
+          "contract": "CDPCA3SH2AENNV7WNB2HJGLBPYCA4SHKHVZC4DU7H4JMY66I4BUMJWBJ",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAQAAAA8AAAAEQXNrcwAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578852
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAQAAAA8AAAAGUmVjZW50AAAAAAAB": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAEQm9vawAAABIAAAAAAAAAAAM0J1P79+3rXGl5fpih8/HMm2sc53V9nYAYEfMjtNB4AAAAAQ==": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAEQm9vawAAABIAAAAAAAAAABy6beVGMnEdjfcz5aX6Q6drFGlPqpW3H079GgWfRoVeAAAAAQ==": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAEQm9vawAAABIAAAAAAAAAAHrTC+Hn50Pe5Ugr5O0lYupIrk8aDunvnxMj3fWzu4ZSAAAAAQ==": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAABIAAAABMhib3qSA2JHAeTKRkP1rKtt0FWn9TeWRnyLhlR6sivgAAAAB": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAABIAAAABOqjxBhLcrSiD3F/Pk8Q+/go6gusbD0uzui/mjCvTx+MAAAAB": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAETG9hbgAAABIAAAABywIZnu+jXmC8buORzkjt2sSNfxF7roUZzq1lr8e44koAAAAB": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAFQ291bnQAAAAAAAASAAAAAAAAAAADNCdT+/ft61xpeX6YofPxzJtrHOd1fZ2AGBHzI7TQeAAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAFQ291bnQAAAAAAAASAAAAAAAAAAB60wvh5+dD3uVIK+TtJWLqSK5PGg7p758TI931s7uGUgAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAFR2l2ZW4AAAAAAAASAAAAAAAAAAADNCdT+/ft61xpeX6YofPxzJtrHOd1fZ2AGBHzI7TQeAAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAFR2l2ZW4AAAAAAAASAAAAAAAAAAAcum3lRjJxHY33M+Wl+kOnaxRpT6qVtx9O/RoFn0aFXgAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABAAAAABAAAAAgAAAA8AAAAFR2l2ZW4AAAAAAAASAAAAAAAAAAB60wvh5+dD3uVIK+TtJWLqSK5PGg7p758TI931s7uGUgAAAAE=": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "data",
+          "liveUntil": 9578855
+        },
+        "AAAABgAAAAHmz0/pjd4IsIl5e88JxArsDUoFCITs/jh/GPdSYD6VqQAAABQAAAAB": {
+          "contract": "CDTM6T7JRXPARMEJPF546COEBLWA2SQFBCCOZ7RYP4MPOUTAH2K2THK5",
+          "kind": "instance",
+          "liveUntil": 9578857
+        },
+        "AAAABwBtMI7zWBvabgTQ9MRgAY4fSJCPp9YiltrOA630Fh8z": {
+          "kind": "code",
+          "liveUntil": 9578849,
+          "wasmHash": "006d308ef3581bda6e04d0f4c460018e1f48908fa7d62296dace03adf4161f33"
+        },
+        "AAAABzEygFBUiDH2PSty43vP0LtzcbeQcTV1Xb4J7UNNdVyp": {
+          "kind": "code",
+          "liveUntil": 9578849,
+          "wasmHash": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9"
+        }
+      },
+      "firstLoanIndex": 0,
+      "friendbotUrl": "https://friendbot.stellar.org",
+      "horizonUrl": "https://horizon-testnet.stellar.org",
+      "issuers": {
+        "backstop": "GCVDLAECTGGBXJ2D3XJXE72DR5MYYXDDOTL7KX6VNH44QM5C54GTOCJY",
+        "cash": "GA65DPEIVHSU2DTNM6JJPC6NRY2UYIUKPU5T6DZPQ3INA73QE4XEVVRB",
+        "share": "GD7KWMLXGROKDOWRXONIYGGDT3YKAK7XJ2CWSZ6WUPV5SCMQWRHNKCBG"
+      },
+      "locked": false,
+      "market": "earn",
+      "network": "testnet",
+      "networkPassphrase": "Test SDF Network ; September 2015",
+      "priceFeed": "rising",
+      "rpcUrl": "https://soroban-testnet.stellar.org",
+      "transactions": {
+        "admin_trust_blnd": {
+          "hash": "be425f61baa8ce94210bd463ff4c6aa3a291e2b589f519e79237354efed9b006",
+          "ledger": 6468447
+        },
+        "admin_trust_lp": {
+          "hash": "2bcd9059c0b5ff9eabd2dadc54435b9f0186ebd22aff58fd32048e8e7b47fc00",
+          "ledger": 6468452
+        },
+        "backstop_deploy": {
+          "hash": "922ba8bc2b75266364cbc23559a077ddd6ce3f72ab79da15efd233100ae433e2",
+          "ledger": 6468505
+        },
+        "backstop_deposit_covered": {
+          "hash": "d7b7c4af64087734963f71cc2e771ebcacb02140fcd657db582e175a3c23f3ca",
+          "ledger": 6468606
+        },
+        "blnd_mint": {
+          "hash": "e6c64c578e8e440bd881ce107b1ae6419d3402570f524004fa09489e91c7c461",
+          "ledger": 6468458
+        },
+        "blnd_sac_deploy": {
+          "hash": "0236f24307329b959f94ad236bec7e2c389c5fcb0dc47b2434a809e61b2450e7",
+          "ledger": 6468437
+        },
+        "blnd_set_admin": {
+          "hash": "2e8660d2b5f1d08b366e00fd963e1c392faa593bec671f01c6bc763eddbdf89e",
+          "ledger": 6468496
+        },
+        "cash_sac_deploy": {
+          "hash": "bc2e84b15d27b6e6abc7dcd7e017c7c298aabec4e3a1040cc10c13c2d2f3a9f1",
+          "ledger": 6468427
+        },
+        "cash_set_admin": {
+          "hash": "2670ed8e69f748a9788617fa8c3d3b108cd6d55cbb74645c35711ce34fd3498d",
+          "ledger": 6468600
+        },
+        "comet_deploy": {
+          "hash": "d860f4ee1214ed366205174185d9efa72c3fcbf59254709b79a04afcefb070e0",
+          "ledger": 6468471
+        },
+        "comet_init": {
+          "hash": "1cc1b0648d1bcd217a44098caeaa093feb9f38892f0732eee308c41991acfb83",
+          "ledger": 6468476
+        },
+        "comet_join": {
+          "hash": "ef309a1f5538efd1e7d4bdbfa035fe51de650e358400a276bd4fd2868f21ef86",
+          "ledger": 6468487
+        },
+        "controller_deploy": {
+          "hash": "37728e195d39f3b7498f6143a69f66adda1e78d02aa40fb52a74f449752d2a8d",
+          "ledger": 6468590
+        },
+        "cover_deploy": {
+          "hash": "47a9e357912b6fcb05d6a11ebd35fc358a15a2c1ab9e0cb31e711345fcf35362",
+          "ledger": 6468582
+        },
+        "desk_deploy": {
+          "hash": "78bd4940e06083e8d62a0a43d518c21d8c4e44859ef92856f496249050d84c9c",
+          "ledger": 6468629
+        },
+        "emitter_deploy": {
+          "hash": "a77dce98035fa29d951c44ce30b6472e126d79743f84227b571deba4085f604b",
+          "ledger": 6468491
+        },
+        "emitter_initialize": {
+          "hash": "0a1c92ab1a5b19d8abdb4e59dd90598d6deebc465fcc46c10f91fed6688bab43",
+          "ledger": 6468501
+        },
+        "extend_320d68c7408c": {
+          "hash": "00f1c8280c10a243f1d7d98845b4e2d4681082e2400527232c6f8b2dbd3607e0",
+          "ledger": 6468849
+        },
+        "extend_414a9c0bec5b": {
+          "hash": "23ae4969b36b20cb42ce3cc06a500783080c0c7f7d2d5a1939b95d2bfc5ce89c",
+          "ledger": 6468855
+        },
+        "extend_532e69cf6de8": {
+          "hash": "8aab4b5b0d543dd6cef9ad51fe8c537ceef73714fc7c4ecf2590c83510884acf",
+          "ledger": 6468841
+        },
+        "extend_939afe8d0872": {
+          "hash": "dd283319a7206303ec2ec4ee38354f6d0c5ddba7feae84e331d06671c887a244",
+          "ledger": 6468845
+        },
+        "extend_d030285498c3": {
+          "hash": "b6b033827f25b411dd3d6ba423c8e65d222a020ced8edcb61345f4fc2e490051",
+          "ledger": 6468852
+        },
+        "extend_d0ef271d6a69": {
+          "hash": "e5413c3bba581d46b2f42a47659d5d6161b2a34d14648267f2d87aeb469c06c5",
+          "ledger": 6468857
+        },
+        "factory_deploy": {
+          "hash": "df0a5f0da0fc871d6e8f60ee7e588295852bdade7e4a31d4a08bbed0c5a74df4",
+          "ledger": 6468512
+        },
+        "governor_accept_admin": {
+          "hash": "929ba8d22d351259f0e8b711565264e24d20e550b95e71155fe03f324cb8e45d",
+          "ledger": 6468624
+        },
+        "governor_deploy": {
+          "hash": "392a1c90fa8158ae060612c08abc6b6d68d1696d5acd4c62987ad83c26f82388",
+          "ledger": 6468576
+        },
+        "lp_mint": {
+          "hash": "2d8d39c9538eda3d236602d1b7532e8925b815e0a78bbb5e36a36a1fc9d75968",
+          "ledger": 6468467
+        },
+        "lp_sac_deploy": {
+          "hash": "27629b2300f71d177978078e524e0924211e7d4456a9f0b9190c5f5184752508",
+          "ledger": 6468440
+        },
+        "note_deploy": {
+          "hash": "53b5bb1efbd9bf2388927224dbbe7f7c540c821f0d7c4a96274b8ad1b043275a",
+          "ledger": 6468569
+        },
+        "oracle_deploy": {
+          "hash": "ccb70b31bdd23d6fed3a79813246f5ee56157ef9b0b10a47363c039969bf6d9b",
+          "ledger": 6468524
+        },
+        "oracle_wasm_upload": {
+          "hash": "2e02b1ea7ebb98b298cba174bac21cf470b0dd3ed2707ad9391aeed8b9143060",
+          "ledger": 6468518
+        },
+        "plain_sac_deploy": {
+          "hash": "94fcb9754e15317cddf22077c89b1c5b32d4c1df2bf3480fbc6a8a218a0af69f",
+          "ledger": 6468434
+        },
+        "plain_set_admin": {
+          "hash": "68bd2f08d8e301b0eef49a6d52b1691a6a155289b34d3bb9df932dd9c558360d",
+          "ledger": 6468640
+        },
+        "pool_covered_deploy": {
+          "hash": "b23bd57cb3e094ff75a3e54b3b107b551da7c742de8a932eb43463caa80ea3a1",
+          "ledger": 6468531
+        },
+        "pool_propose_governor": {
+          "hash": "df8103ea9a5d9df79a09c6fbd57a8abc6281f9ececff52dce686f42ff151f9f6",
+          "ledger": 6468616
+        },
+        "pool_status_covered": {
+          "hash": "26b3f3312c792151a41ee6eabbef99c4f6f8a8a17398984cd898185d48bb20d3",
+          "ledger": 6468610
+        },
+        "queue_covered_cash": {
+          "hash": "b88df11438d4abc6ce39ccd92efa95d8f1f45699eb07b390806dd27756485b13",
+          "ledger": 6468537
+        },
+        "queue_covered_coll": {
+          "hash": "3390961671fedc2cfacb4fdec8343e7b84868619619ced3e89853b03c967d9c0",
+          "ledger": 6468549
+        },
+        "set_covered_cash": {
+          "hash": "ccaba6402e1dcc10b131b44597c6e4bd633a633616f7e11bf22a84dbd954b8d4",
+          "ledger": 6468542
+        },
+        "set_covered_coll": {
+          "hash": "5b2c48200c68df049cb92b172f7c5116909634c2e110b69e8530b72aef29eb64",
+          "ledger": 6468559
+        },
+        "share_flags": {
+          "hash": "7d38c55663da6f2cf6e446a2196dccb0ab1c14b466851dad4718bf66eba9e732",
+          "ledger": 6468416
+        },
+        "share_sac_deploy": {
+          "hash": "12fd0f7a0c66eb420ab9940281fc0c2273bb46107ca308e6ff760bb0b8206d56",
+          "ledger": 6468421
+        },
+        "share_set_admin": {
+          "hash": "8253242c1c43b4f81ae2324246da3a67002ce1c4cf7026ab1dc5942e0179e953",
+          "ledger": 6468595
+        },
+        "trial_ask": {
+          "hash": "bb7861bbffa523288a056af7bbd51e37b11f16a87fc2e842d0a28b60780150e2",
+          "ledger": 6468754
+        },
+        "trial_back": {
+          "hash": "d2255414b7dedd2a190d89eafca2d65bf176831d5c6668ff23376fa44d92e2d0",
+          "ledger": 6468757
+        },
+        "trial_borrow": {
+          "hash": "2ead1560f21bf32ed42a199431d5fcbb099a59da3f702c3c3df2dff728bc715f",
+          "ledger": 6468746
+        },
+        "trial_close": {
+          "hash": "e48e65bce01acf01f36d8ebfdb181aec7dfc7b0e89cd2da8c7738fa068facf79",
+          "ledger": 6468767
+        },
+        "trial_collect_cash": {
+          "hash": "c311c670843a3d4ab2b8ddd1c9edf7299570ffe1812b14fd295edd1f619fbe42",
+          "ledger": 6468771
+        },
+        "trial_collect_shares": {
+          "hash": "ee126e7824b3fc7787aaebb631b7ef41f4c24bcd22d98be6ea69595c802110fe",
+          "ledger": 6468792
+        },
+        "trial_draw": {
+          "hash": "9ff085a75c4258335f2ee021ac7a2ff31029ebc3d1bd22178a71070ce26886df",
+          "ledger": 6468761
+        },
+        "trial_exchange": {
+          "hash": "8b6b230072dae44a9d39efd91c8b807c74a97a26599e3427ab6b3026d038b72b",
+          "ledger": 6468830
+        },
+        "trial_faucet_other": {
+          "hash": "d91790dcf326aec00e53f6d93a143b1036c6c741e8398b23fad477e3263fd747",
+          "ledger": 6468677
+        },
+        "trial_faucet_second": {
+          "hash": "4f40c0a68bf6ce8324a321e855db165f0bf794c12cfed51b0927dbfb366023c0",
+          "ledger": 6468671
+        },
+        "trial_faucet_visitor": {
+          "hash": "50ffdb243981ed16436116ed28d86820cee73deba3e2ce8a0df80d6f486aacaf",
+          "ledger": 6468667
+        },
+        "trial_freeze": {
+          "hash": "a7bf0f3d4469897bace645917ced7854d4dda85582123b91d6e5beb98bfef2c9",
+          "ledger": 6468764
+        },
+        "trial_house_fund": {
+          "hash": "fdac37636bb954af25eb85e149b45d8d0751047647c2c46a711b9853b11d2eee",
+          "ledger": 6468795
+        },
+        "trial_house_open": {
+          "hash": "73d6fbd16a186ee15e6ca3c72a1d6dd2d62486d36bdbbae24d9c6dbe604b89b3",
+          "ledger": 6468811
+        },
+        "trial_house_repay": {
+          "hash": "2de92c6701a87690ce2f74ac65ba1dea9eeab419556aadd8118fc93a2a4b3daa",
+          "ledger": 6468814
+        },
+        "trial_lend": {
+          "hash": "be45b72308da8a51775b6cd26fb24330b19230a2620294d8d85b260606fbef96",
+          "ledger": 6468682
+        },
+        "trial_repay": {
+          "hash": "70e6f7025cb4182966050bc9ba070f040a4713286b4e0d4a7e07a14137c71fd0",
+          "ledger": 6468750
+        },
+        "trial_unfreeze": {
+          "hash": "8cd5604036f6360b9ff30bb364a2dfeee40e4675d2121f32e0c50ac34b9d8a7d",
+          "ledger": 6468775
+        },
+        "trial_withdraw": {
+          "hash": "78468c22a4fa5b37c0beb5984ce915848350971605fba8d523dc7cd2c10a4ccc",
+          "ledger": 6468686
+        },
+        "window_deploy": {
+          "hash": "df035d5cfa7bebe1ae32fa2411afc5d7214b47f24d7f597bede0cf85dba3b2db",
+          "ledger": 6468636
+        },
+        "window_deploy_upload": {
+          "hash": "d8a2df017be0beae253ebc81e0378ba25c0fc14224fa2246b3593ee69217fb20",
+          "ledger": 6468633
+        }
+      },
+      "trialAccounts": [
+        "GB5NGC7B47TUHXXFJAV6J3JFMLVERLSPDIHOT347CMR535NTXODFFCWY",
+        "GABTIJ2T7P363224NF4X5GFB6PY4ZG3LDTTXK7M5QAMBD4ZDWTIHRHI5",
+        "GAOLU3PFIYZHCHMN64Z6LJP2IOTWWFDJJ6VJLNY7J36RUBM7I2CV5SXB"
+      ],
+      "updatedAt": "2026-12-27T10:39:14Z"
+    }
+  },
+  "schemaVersion": 1
+}
