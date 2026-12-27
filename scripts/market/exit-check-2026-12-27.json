@@ -1,0 +1,170 @@
+{
+  "title": "What classic Stellar assets could be sold for in USDC",
+  "asOf": "2026-12-27T06:57:18Z",
+  "source": "https://horizon.stellar.org",
+  "userAgent": "http-client/1.0",
+  "usdc": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  "note": "bestUsdc is null when Horizon finds no path. Horizon does not see pools run by Soroban contracts.",
+  "assets": [
+    {
+      "assetCode": "SPX",
+      "issuer": "GCYVGZHMNWII6F3JHBPERKFCRSPS7NOMKOCFXDP2QD62ZE3JKF3465FL",
+      "flags": {
+        "auth_required": true,
+        "auth_revocable": true,
+        "auth_immutable": false,
+        "auth_clawback_enabled": true
+      },
+      "accounts": {
+        "authorized": 101,
+        "authorized_to_maintain_liabilities": 0,
+        "unauthorized": 35
+      },
+      "balances": {
+        "authorized": "20000.0000000",
+        "authorized_to_maintain_liabilities": "0.0000000",
+        "unauthorized": "0.0000000"
+      },
+      "contractsAmount": "0.0000000",
+      "liquidityPoolsAmount": "0.0000000",
+      "sales": [
+        {
+          "sold": "1",
+          "bestUsdc": null
+        },
+        {
+          "sold": "100",
+          "bestUsdc": null
+        }
+      ]
+    },
+    {
+      "assetCode": "CRDT",
+      "issuer": "GBWMQUGPPLSC62YPGD5CEHATOQRQMNLNAV2TMEXJ4ZYOTY4TJD6J2P45",
+      "flags": {
+        "auth_required": true,
+        "auth_revocable": true,
+        "auth_immutable": false,
+        "auth_clawback_enabled": true
+      },
+      "accounts": {
+        "authorized": 253,
+        "authorized_to_maintain_liabilities": 0,
+        "unauthorized": 2040
+      },
+      "balances": {
+        "authorized": "36271.1733636",
+        "authorized_to_maintain_liabilities": "0.0000000",
+        "unauthorized": "0.0000000"
+      },
+      "contractsAmount": "0.0000000",
+      "liquidityPoolsAmount": "0.0000000",
+      "sales": [
+        {
+          "sold": "1",
+          "bestUsdc": null
+        },
+        {
+          "sold": "1000",
+          "bestUsdc": null
+        }
+      ]
+    },
+    {
+      "assetCode": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "flags": {
+        "auth_required": true,
+        "auth_revocable": true,
+        "auth_immutable": false,
+        "auth_clawback_enabled": true
+      },
+      "accounts": {
+        "authorized": 1231,
+        "authorized_to_maintain_liabilities": 431,
+        "unauthorized": 28789
+      },
+      "balances": {
+        "authorized": "1432257.6244381",
+        "authorized_to_maintain_liabilities": "0.0000000",
+        "unauthorized": "0.0000000"
+      },
+      "contractsAmount": "0.0000000",
+      "liquidityPoolsAmount": "0.0000000",
+      "sales": [
+        {
+          "sold": "1",
+          "bestUsdc": null
+        },
+        {
+          "sold": "100000",
+          "bestUsdc": null
+        }
+      ]
+    },
+    {
+      "assetCode": "BENJI",
+      "issuer": "GBHNGLLIE3KWGKCHIKMHJ5HVZHYIK7WTBE4QF5PLAKL4CJGSEU7HZIW5",
+      "flags": {
+        "auth_required": true,
+        "auth_revocable": true,
+        "auth_immutable": false,
+        "auth_clawback_enabled": true
+      },
+      "accounts": {
+        "authorized": 1417,
+        "authorized_to_maintain_liabilities": 0,
+        "unauthorized": 1204
+      },
+      "balances": {
+        "authorized": "1069062581.1352280",
+        "authorized_to_maintain_liabilities": "0.0000000",
+        "unauthorized": "25.2129503"
+      },
+      "contractsAmount": "0.0000000",
+      "liquidityPoolsAmount": "0.0000000",
+      "sales": [
+        {
+          "sold": "1",
+          "bestUsdc": null
+        },
+        {
+          "sold": "100000",
+          "bestUsdc": null
+        }
+      ]
+    },
+    {
+      "assetCode": "CETES",
+      "issuer": "GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC",
+      "flags": {
+        "auth_required": false,
+        "auth_revocable": true,
+        "auth_immutable": false,
+        "auth_clawback_enabled": true
+      },
+      "accounts": {
+        "authorized": 1438,
+        "authorized_to_maintain_liabilities": 0,
+        "unauthorized": 0
+      },
+      "balances": {
+        "authorized": "16574740.7371924",
+        "authorized_to_maintain_liabilities": "0.0000000",
+        "unauthorized": "0.0000000"
+      },
+      "contractsAmount": "18697287.1875924",
+      "liquidityPoolsAmount": "12285.1810076",
+      "sales": [
+        {
+          "sold": "160000",
+          "bestUsdc": "9669.5228046"
+        },
+        {
+          "sold": "1600000",
+          "bestUsdc": "96644.7784220"
+        }
+      ]
+    }
+  ]
+}

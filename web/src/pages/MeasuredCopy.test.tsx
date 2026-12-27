@@ -145,7 +145,7 @@ describe("market comparison and first customer copy", () => {
     const links = ["Hilda26/stayput", "Axlnd3r/ExitFloor", "kunal-drall/Standby", "jemaa3/covenant", "Khalid-000-ME/RWA-Guard"].map((repo) => html.indexOf(repo));
     expect(links[0]).toBeGreaterThan(-1);
     expect(links).toEqual([...links].sort((a, b) => a - b));
-    expect(html.match(/In a search on 25 December 2026 that was not exhaustive, we found no other project on any chain/g)).toHaveLength(1);
+    expect(html.match(/In a search on 25 and 27 December 2026 that was not exhaustive, we found no other project on any chain/g)).toHaveLength(1);
     expect(text).toContain("The same search found no other Blend market, or Blend fork, that does all three.");
     expect(html).not.toMatch(/closest design|first or only|only we|What is new/);
   });

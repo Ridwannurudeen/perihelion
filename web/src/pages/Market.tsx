@@ -1,3 +1,4 @@
+import { AssetCheck, SellOrBorrow } from "../components/RealAssets";
 import { embeddedEvidence, parseEvidence } from "../lib/evidence";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { coveredLoanCount } from "../lib/loan-count";
@@ -121,6 +122,89 @@ export default function Market({
   ).publicLoans;
   return (
     <>
+      <section id="lenders">
+        <h2>What lenders asked for</h2>
+        <p>
+          Each statement below is public. None of these people or firms was
+          speaking about Perihelion, has joined it or has endorsed it.
+        </p>
+        <h3>A lender on Stellar: approved liquidators and a way out</h3>
+        <p>
+          <strong>They said.</strong> In{" "}
+          <a href="https://www.redstone.finance/research/next-phase-rwa-stellar-2026/">
+            RedStone&apos;s report of October 2026
+          </a>
+          , the co-founder and CEO of Templar, which lends on Stellar, says that
+          gated fund tokens would need “approved liquidators” and a dependable
+          way to redeem before it could responsibly lend against them.
+        </p>
+        <p>
+          <strong>What we do.</strong> A buyer locks the cash before the loan
+          opens. Once the loan is due, that cash pays the lender, who does not
+          wait for the fund:{" "}
+          <a href="https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c">
+            a loan closed on testnet while its shares were frozen
+          </a>
+          .
+        </p>
+        <p>
+          <strong>Where we fall short.</strong> The buyer still waits for the
+          fund, or loses if the shares are taken back. We guarantee nobody a
+          redemption.
+        </p>
+        <h3>A risk reviewer for Aave: commitments, not indications</h3>
+        <p>
+          <strong>They said.</strong> On 15 September 2026 LlamaRisk{" "}
+          <a href="https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500">
+            reviewed a tokenized bond fund
+          </a>{" "}
+          for Aave Horizon. It noted that three firms had only indicated how much
+          they could buy in a liquidation, with no committed facility or agreed
+          response time. It wants those terms confirmed before the fund goes live.
+        </p>
+        <p>
+          <strong>What we do.</strong> The buyer&apos;s cash is in the
+          loan&apos;s own contract, not promised. Without it the loan cannot open.
+        </p>
+        <p>
+          <strong>Where we fall short.</strong> That cash is tied up, at least
+          one USDC for every USDC lent. Somebody still has to send the
+          transaction that closes the loan, and the contracts pay no reward for it.
+        </p>
+        <h3>A project Stellar funded: slow shares cannot back loans</h3>
+        <p>
+          <strong>They said.</strong> The Stellar Community Fund awarded Octarine
+          $129,700. Its{" "}
+          <a href="https://communityfund.stellar.org/submissions/recbRpXosPJ3lhhgr">
+            application
+          </a>{" "}
+          says lending protocols cannot accept these assets as collateral,
+          because redeeming takes days or weeks and a liquidation has to be
+          instant.
+        </p>
+        <p>
+          <strong>What we do.</strong> The sale is agreed before the loan opens,
+          so nobody has to find a buyer on the day.
+        </p>
+        <p>
+          <strong>Where we fall short.</strong> Octarine plans auctions among
+          several buyers, which can use the same cash for many loans. Ours locks
+          one buyer&apos;s cash for one loan.
+        </p>
+      </section>
+      <section id="assets">
+        <h2>Which real assets need this?</h2>
+        <p>
+          We checked six real assets on Stellar. Pick one. We asked no issuer,
+          and none has joined.
+        </p>
+        <AssetCheck fileUrl={scanFileUrl} />
+      </section>
+      <section id="sell-or-borrow">
+        <h2>Sell, wait or borrow?</h2>
+        <p>If you can sell without a loss, you should. Try your own numbers.</p>
+        <SellOrBorrow />
+      </section>
       <section id="buyer">
         <h2>Why would a dealer lock cash?</h2>
         <ul>
@@ -168,26 +252,6 @@ export default function Market({
       <section id="holders">
         <h2>Who could borrow first?</h2>
         <p>
-          <strong>
-            We expect the need to be largest where shares are slow to cash out.
-          </strong>{" "}
-          We found two private credit funds launched for Stellar. VALTS, from
-          October 2026,{" "}
-          <a href="https://www.crypto-reporter.com/newsfeed/victory-park-capital-and-tradable-launch-valts-tokenizing-access-to-asset-backed-credit-132476/">
-            expects to let investors cash out once a quarter, within limits
-          </a>
-          . We did not find its token on the public ledger, so we have not
-          checked that our contracts fit it. WisdomTree&apos;s CRDT offers
-          daily liquidity and{" "}
-          <a href="https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of">
-            pays redemptions two days later
-          </a>
-          , so the wait is short. Its token has the freeze and take-back controls our contracts are
-          built for, but only about 36,000 shares are on Stellar. A buyer of
-          slow shares would have to hold them, so it would want a larger discount
-          than in our example.
-        </p>
-        <p>
           On 22 December 2026 we scanned the holders of two tokenized funds on
           Stellar. On 592 of the 594 approved accounts that hold
           WisdomTree&apos;s WTGX, the account&apos;s own key can approve a loan
@@ -220,7 +284,7 @@ export default function Market({
         <h2>How it differs</h2>
         <p>
           Locking a buyer&apos;s cash for one loan before it opens is an old
-          idea. In a search on 25 December 2026 that was not exhaustive, we
+          idea. In a search on 25 and 27 December 2026 that was not exhaustive, we
           found no other project on any chain where cash that a buyer locked for
           one loan before it opened still goes to the lender after the fund
           company freezes the pledged shares or takes them back; in the closest
@@ -310,11 +374,8 @@ export default function Market({
         <p>
           The same report describes why. If the issuer freezes the shares a pool
           holds, its lenders are left with an unsecured loan. If the issuer takes
-          them back, nothing is behind the loan. The co-founder and CEO of
-          Templar, which lends on Stellar, says there that gated fund tokens
-          would need “approved liquidators” and a dependable way to redeem
-          before it could responsibly lend against them. RedStone sells price
-          feeds and a liquidation service. Neither has reviewed our project.
+          them back, nothing is behind the loan. RedStone sells price
+          feeds and a liquidation service. It has not reviewed our project.
         </p>
         <p>
           On 21 December 2026, RWA.xyz counted 86 real-world assets on Stellar.

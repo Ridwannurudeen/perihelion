@@ -17,7 +17,7 @@ export const pages = {
   "/market": [
     "Market",
     "The market for covered loans",
-    "Why a dealer would lock cash, who can borrow against fund shares on Stellar today, and what nobody has proven yet.",
+    "What lenders have asked for in public, which real assets on Stellar need it, and what nobody has proven yet.",
   ],
   "/docs": [
     "Docs",
