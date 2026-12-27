@@ -286,6 +286,14 @@ The first command starts its own local Stellar container on port 8071, deploys t
 
 `node web/scripts/open-live.ts <market file>` runs the flows of the app's market from fresh accounts through the same client the page uses, and exits 1 if any fails.
 
+Visitors leave practice loans open past their due time. This lists the overdue loans of the open desk on testnet and simulates closing each one. It sends nothing, and needs `npm ci` in `web/` or `keeper/` first:
+
+```bash
+node scripts/open/close-due.mjs
+```
+
+With `--send` it closes them one at a time from its own throwaway account, prints each transaction hash and exits 1 if a loan could not be closed. It skips loans less than 60 minutes overdue (`--grace-minutes`) and the 2 most recently due ones (`--leave`), so visitors still find some to close. The locked cash pays the lenders. The tool never adds cash of its own: it reports a loan that would need some and leaves it open. Its key is in `~/.perihelion-close-due/key`, outside the repository.
+
 ### Judge sandbox
 
 ```bash
