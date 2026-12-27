@@ -65,6 +65,8 @@ The cover, covered escrow, NOTE, pool governor, issuer controller, reserve quote
 | Open desk | `contracts/open-desk` | Demo only. Gives out test money, keeps the list of asks, carries out a visitor's issuer orders and plays the side that is missing. It owns the market's issuer controller and issues its test cash. Has no owner, no withdraw and no setter. |
 | Drill oracle | `contracts/drill-oracle` | Demo only. The drill market's price feed: 1.00, unless the drill desk sets another price or none inside one of its own calls. The first practice market uses the fixed `contracts/sandbox-oracle`. |
 | Drill desk | `contracts/drill-desk` | Demo only. Remembers a lowered or stopped price for one loan for 15 minutes, starts Blend's auction and closes the loan at that price. Has no owner, no setter and no money. |
+| Earn oracle | `contracts/earn-oracle` | Demo only. The price feed of a separate practice market whose cash gains value: 1.00 at the start, then up by 4% of that a year with the ledger clock, a rate we chose. NOTE stays at 1.00. Has no admin and no setter. |
+| Earn window | `contracts/earn-window` | Demo only. Takes that market's cash and pays plain test dollars at the feed's price, rounded down. It makes the ones it pays. |
 
 What the demo does not show:
 
@@ -198,9 +200,9 @@ make test
 make clean-clone
 ```
 
-`make verify` checks the pinned Blend hashes, then rebuilds 20 contracts: covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller, reserve-quote, guarded-feed, loan-escrow, sandbox-desk, sandbox-seat, sandbox-oracle, open-desk, drill-desk, drill-oracle, standby-escrow, standby-factory and standby-desk. It compares the builds byte for byte with every committed copy in `gates/testdata/`, `sandbox-gates/testdata/`, `contracts/title-desk/testdata/`, `contracts/dealer-exit/testdata/` and `scripts/standby/contracts/`, except `local_source.wasm`, a [test price source with its own build command](buyer-funded.md#check-the-test-price-source). Last, `scripts/verify-release.py` checks `deployments/release.json` and compares eight of the builds with the hashes in it; title-desk has no committed copy and is checked only there. `make verify` does not contact the network, so it does not show what is deployed. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace, and then the slow gate tests for buyer-funded loans. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
+`make verify` checks the pinned Blend hashes, then rebuilds 22 contracts: covered-escrow, title-escrow, pool-governor, dealer-holder, cover, note, title-desk, issuer-controller, reserve-quote, guarded-feed, loan-escrow, sandbox-desk, sandbox-seat, sandbox-oracle, open-desk, drill-desk, drill-oracle, earn-oracle, earn-window, standby-escrow, standby-factory and standby-desk. It compares the builds byte for byte with every committed copy in `gates/testdata/`, `sandbox-gates/testdata/`, `contracts/title-desk/testdata/`, `contracts/dealer-exit/testdata/` and `scripts/standby/contracts/`, except `local_source.wasm`, a [test price source with its own build command](buyer-funded.md#check-the-test-price-source). Last, `scripts/verify-release.py` checks `deployments/release.json` and compares eight of the builds with the hashes in it; title-desk has no committed copy and is checked only there. `make verify` does not contact the network, so it does not show what is deployed. `make test` runs the gates with four test threads, then the tests of the demo contracts, then the rest of the workspace, and then the slow gate tests for buyer-funded loans. Run one Cargo test command at a time per target directory. `make clean-clone` clones the current committed branch into a temporary directory, runs Rust and npm checks, and checks the Make targets and script paths named in the README. To select a specific ref, run `make clean-clone REF=<commit>`.
 
-There are 380 gate tests and 92 contract unit tests, counted from `#[test]` in the source. All 380 gate tests passed in a full run on 27 December 2026. No test log is stored in the repository. 67 of the gate tests, in `gates/src/standby.rs`, are for the [buyer-funded loans](buyer-funded.md) and take 10 to 20 minutes; `make test-standby` runs only them and `make test-core` runs everything else. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1) and `contracts/dealer-exit` (3). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
+There are 380 gate tests and 100 contract unit tests, counted from `#[test]` in the source. All 380 gate tests passed in a full run on 27 December 2026. No test log is stored in the repository. 67 of the gate tests, in `gates/src/standby.rs`, are for the [buyer-funded loans](buyer-funded.md) and take 10 to 20 minutes; `make test-standby` runs only them and `make test-core` runs everything else. The [repository layout](#repository-layout) lists the gate tests by file. The contract unit tests are in `contracts/cover` (1), `contracts/pool-governor` (4), `contracts/note` (19), `contracts/title-desk` (28), `contracts/title-escrow` (21), `contracts/issuer-controller` (15), `contracts/cover-standin` (1), `contracts/dealer-exit` (3), `contracts/earn-oracle` (3) and `contracts/earn-window` (5). The NOTE and title property tests are in `props.rs` modules. The gate suite runs against Blend v2's unmodified wasm pinned in `blend-wasm/`; the hashes are in `blend-wasm/SHA256SUMS`. `web/` and `keeper/` each have a Vitest suite run with `npm test`; `keeper/` also has a separate local-network test with `npm run test:integration`.
 
 The demo contracts have their own tests, counted separately and run against the same Blend files with `cargo test -p sandbox-gates`:
 
@@ -286,6 +288,16 @@ The first command starts its own local Stellar container on port 8071, deploys t
 
 `node web/scripts/open-live.ts <market file>` runs the flows of the app's market from fresh accounts through the same client the page uses, and exits 1 if any fails.
 
+`MARKET=earn` deploys a third market, which the app does not use. Its lenders lend, and its buyer locks, a test dollar that gains value while it waits. `earn-loans.sh` then runs two loans in it, one taken back and one repaid, and writes a record of both. It stops with exit 4 when the next step is far off, and the same command continues later:
+
+```bash
+MARKET=earn NETWORK=local bash scripts/open/deploy.sh
+NETWORK=local bash scripts/open/earn-loans.sh
+bash scripts/open/test-earn-loans.sh
+```
+
+The last command needs no network: it checks that a stopped run never opens a loan twice. This market's state is in `~/perihelion-earn-state`.
+
 Visitors leave practice loans open past their due time. This lists the overdue loans of the open desk on testnet and simulates closing each one. It sends nothing, and needs `npm ci` in `web/` or `keeper/` first:
 
 ```bash
@@ -368,6 +380,8 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── open-desk/                  demo only: test money, asks, issuer orders and the missing side in the app
 │   ├── drill-desk/                 demo only: lowers or stops one loan's price in the auction drill
 │   ├── drill-oracle/               demo only: the auction drill's price feed
+│   ├── earn-oracle/                demo only: price feed for a test dollar that rises 4% a year
+│   ├── earn-window/                demo only: exchanges that test dollar for plain test dollars
 │   ├── sandbox-desk/               demo only: plays issuer, buyer and lender in the judge sandbox
 │   ├── sandbox-seat/               demo only: one reserve buyer per sandbox visitor
 │   ├── sandbox-oracle/             demo only: fixed price of 1.00 for the sandbox

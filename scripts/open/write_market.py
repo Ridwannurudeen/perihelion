@@ -98,6 +98,9 @@ market = {
 }
 if market["market"] == "drill":
     market["contracts"] |= {"drill": v("DRILL"), "drillWasmHash": v("DRILL_WASM_HASH")}
+if market["market"] == "earn":
+    market["assets"] |= {"plain": {"code": v("PLAIN_CODE"), "issuer": v("CASH_ADDR")}}
+    market["contracts"] |= {"plain": v("PLAIN"), "window": v("WINDOW"), "windowWasmHash": v("WINDOW_WASM_HASH")}
 # Both markets write to one record, and may be deployed at the same time.
 record_lock = open(os.path.join(tempfile.gettempdir(), f"perihelion-open-record.{os.getuid()}.lock"), "w")
 fcntl.flock(record_lock, fcntl.LOCK_EX)

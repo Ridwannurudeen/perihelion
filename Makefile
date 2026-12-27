@@ -68,6 +68,8 @@ verify:
 	$(STELLAR) contract build --locked --package standby-escrow
 	$(STELLAR) contract build --locked --package standby-factory
 	$(STELLAR) contract build --locked --package standby-desk
+	$(STELLAR) contract build --locked --package earn-oracle
+	$(STELLAR) contract build --locked --package earn-window
 	cmp $(WASM_DIR)/covered_escrow.wasm gates/testdata/covered_escrow.wasm
 	cmp $(WASM_DIR)/title_escrow.wasm contracts/title-desk/testdata/title_escrow.wasm
 	cmp $(WASM_DIR)/dealer_holder.wasm contracts/dealer-exit/testdata/dealer_holder.wasm
@@ -93,6 +95,8 @@ verify:
 	cmp $(WASM_DIR)/standby_desk.wasm scripts/standby/contracts/standby_desk.wasm
 	cmp $(WASM_DIR)/guarded_feed.wasm scripts/standby/contracts/guarded_feed.wasm
 	cmp $(WASM_DIR)/issuer_controller.wasm scripts/standby/contracts/issuer_controller.wasm
+	cmp $(WASM_DIR)/earn_oracle.wasm sandbox-gates/testdata/earn_oracle.wasm
+	cmp $(WASM_DIR)/earn_window.wasm sandbox-gates/testdata/earn_window.wasm
 	python3 scripts/verify-release.py --release deployments/release.json --wasm-dir $(WASM_DIR)
 
 require-network:

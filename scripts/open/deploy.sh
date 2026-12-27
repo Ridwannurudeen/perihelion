@@ -5,9 +5,12 @@
 # Usage:
 #   MARKET=open  NETWORK=testnet bash scripts/open/deploy.sh
 #   MARKET=drill NETWORK=testnet bash scripts/open/deploy.sh
+#   MARKET=earn  NETWORK=testnet bash scripts/open/deploy.sh
 #
 # MARKET also picks the price feed: open has a fixed price; drill has the demo
-# feed and the drill desk, which moves the price of one loan at a time.
+# feed and the drill desk, which moves the price of one loan at a time; earn has
+# a feed on which the cash rises 4% a year, and the window that pays plain test
+# dollars for it.
 #
 # The transaction journal, the recovery of interrupted sends, the fee bids and
 # the setup of Blend are those of scripts/sandbox/deploy.sh, which this script
@@ -85,7 +88,15 @@ DESK_WASM=$WASM_DIR/open_desk.wasm
 QUOTE_WASM=$WASM_DIR/reserve_quote.wasm
 DRILL_WASM=$WASM_DIR/drill_desk.wasm
 SALT_DRILL=00000000000000000000000000000000000000000000000000000000000000c1
-if [ "$PRICE_FEED" = drill ]; then ORACLE_WASM=$WASM_DIR/drill_oracle.wasm; else ORACLE_WASM=$WASM_DIR/sandbox_oracle.wasm; fi
+WINDOW_WASM=$WASM_DIR/earn_window.wasm
+SALT_WINDOW=00000000000000000000000000000000000000000000000000000000000000d1
+case "$PRICE_FEED" in
+  drill) ORACLE_WASM=$WASM_DIR/drill_oracle.wasm ;;
+  rising) ORACLE_WASM=$WASM_DIR/earn_oracle.wasm ;;
+  *) ORACLE_WASM=$WASM_DIR/sandbox_oracle.wasm ;;
+esac
+FEED_PRICE=1.00
+if [ "$PRICE_FEED" = rising ]; then FEED_PRICE="1.00 for the NOTE and 1.00 plus 4% a year for the cash,"; fi
 # The shared collision checks name the older market's second feed.
 DIRECT_ORACLE=""
 
@@ -174,9 +185,31 @@ total = sum(int(v) for v in json.load(sys.stdin)["supply"].values())
 sys.exit(0 if (total > 0) == (sys.argv[1] == "some") else 2)' "$2" <<<"$value" && return 0 || return 2
 }
 
+# The earning market's feed: the NOTE at 1.00 and the cash at 1.00 plus 4% a year
+# since the feed's start, both at 14 decimals.
+earn_feed_ready() {
+  local start cash note
+  [ "$(trimval "$(view "$ORACLE" decimals)")" = 14 ] || return 2
+  start=$(view "$ORACLE" start) || return 2
+  cash=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$CASH\"}") || return 2
+  note=$(view "$ORACLE" lastprice --asset "{\"Stellar\":\"$NOTE_ADDR\"}") || return 2
+  python3 "$OPEN_DIR/earn_price.py" check "$(trimval "$start")" "$cash" "$note" >/dev/null && return 0 || return 2
+}
+
 postcondition() {
   local label=$1 h=$2 value
   case "$label" in
+    oracle_ready)
+      if [ "$MARKET" != earn ]; then shared_postcondition "$@"; return; fi
+      earn_feed_ready ;;
+    plain_sac_deploy) sac_live "$PLAIN_CODE" "$CASH_ADDR" ;;
+    plain_set_admin)
+      value=$(view "$PLAIN" admin) || return 2
+      [ "$(trimval "$value")" = "$WINDOW" ] && return 0 || return 2 ;;
+    window_deploy)
+      value=$(contract_wasm_hash "$WINDOW") || return $?
+      [ "$value" = "$WINDOW_WASM_HASH" ] && return 0 || return 1 ;;
+    trial_exchange) holds "$PLAIN" "$TRIAL_VISITOR_ADDR" "$TRIAL_LEND" ;;
     share_sac_deploy) sac_live "$SHARE_CODE" "$SHARE_ADDR" ;;
     cash_sac_deploy) sac_live "$CASH_CODE" "$CASH_ADDR" ;;
     quote_wasm_upload)
@@ -253,6 +286,7 @@ stage_assets() {
   if stage_done STAGE_ASSETS_DONE; then return 0; fi
   deploy_asset SHARE share_sac_deploy "$SHARE_KEY" "$SHARE_CODE" "$SHARE_ADDR"
   deploy_asset CASH cash_sac_deploy "$CASH_KEY" "$CASH_CODE" "$CASH_ADDR"
+  if [ "$MARKET" = earn ]; then deploy_asset PLAIN plain_sac_deploy "$CASH_KEY" "$PLAIN_CODE" "$CASH_ADDR"; fi
   deploy_asset BLND blnd_sac_deploy "$BLND_KEY" SBXBLND "$BLND_ISSUER_ADDR"
   deploy_asset LP lp_sac_deploy "$BLND_KEY" SBXLPUSD "$BLND_ISSUER_ADDR"
   stage_mark STAGE_ASSETS_DONE assets
@@ -267,6 +301,7 @@ stage_predict() {
     name=${pair%%:*} salt=${pair#*:}
     [ -n "${!name:-}" ] || save_contract "$name" "$(predict_id "$salt")"
   done
+  if [ "$MARKET" = earn ] && [ -z "${WINDOW:-}" ]; then save_contract WINDOW "$(predict_id "$SALT_WINDOW")"; fi
   check_collisions || return 1
   check_predicted_collisions || return 1
   stage_mark STAGE_PREDICT_DONE predict
@@ -282,7 +317,7 @@ stage_oracles() {
     deploy_salted oracle_deploy "$ORACLE_WASM" "$SALT_ORACLE" "$ORACLE" "${feed_args[@]}" >/dev/null
     save ORACLE_DEPLOYED 1
   fi
-  postcondition oracle_ready "" || { echo "the price feed did not answer with 1.00 at 14 decimals" >&2; return 1; }
+  postcondition oracle_ready "" || { echo "the price feed did not answer with $FEED_PRICE at 14 decimals" >&2; return 1; }
   stage_mark STAGE_ORACLES_DONE oracles
 }
 
@@ -290,6 +325,7 @@ stage_pools() {
   if stage_done STAGE_POOLS_DONE; then return 0; fi
   local out name=Practice
   if [ "$MARKET" = drill ]; then name=AuctionDrill; fi
+  if [ "$MARKET" = earn ]; then name=EarningCash; fi
   if [ -z "${POOL:-}" ]; then
     out=$(run pool_covered_deploy "$S" contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$FACTORY" -- deploy \
       --admin "$ADMIN_ADDR" --name "$name" --salt "$SALT_POOL_COVERED" --oracle "$ORACLE" \
@@ -338,6 +374,15 @@ stage_desk() {
       --cover "$COVER_ADDR" --cash "$CASH" --note "$NOTE_ADDR" >/dev/null
     save DRILL_DEPLOYED 1
   fi
+  if [ "$MARKET" = earn ]; then
+    if [ -z "${WINDOW_DEPLOYED:-}" ]; then
+      save WINDOW_WASM_HASH "$(file_hash "$WINDOW_WASM")"
+      deploy_salted window_deploy "$WINDOW_WASM" "$SALT_WINDOW" "$WINDOW" --earning "$CASH" --plain "$PLAIN" --feed "$ORACLE" >/dev/null
+      save WINDOW_DEPLOYED 1
+    fi
+    run plain_set_admin "$S" contract invoke "${NET[@]}" --source "$CASH_KEY" --id "$PLAIN" -- set_admin \
+      --new_admin "$WINDOW" >/dev/null
+  fi
   stage_mark STAGE_DESK_DONE desk
 }
 
@@ -366,13 +411,17 @@ stage_readback() {
   horizon_flags_ok "$SHARE_ADDR" required,revocable,clawback || { echo "readback: the share issuer's flags are missing" >&2; return 1; }
   comet_init_status >/dev/null || { echo "readback: comet.init values are missing or different" >&2; return 1; }
   emitter_init_status >/dev/null || { echo "readback: emitter.initialize values are missing or different" >&2; return 1; }
-  postcondition oracle_ready "" || { echo "readback: the price feed does not answer with 1.00 at 14 decimals" >&2; return 1; }
+  postcondition oracle_ready "" || { echo "readback: the price feed does not answer with $FEED_PRICE at 14 decimals" >&2; return 1; }
   expect_code cover "$COVER_ADDR" "$WASM_DIR/cover.wasm"
   expect_code note "$NOTE_ADDR" "$WASM_DIR/note.wasm"
   expect_code governor "$GOVERNOR_ADDR" "$WASM_DIR/pool_governor.wasm"
   expect_code controller "$CONTROLLER" "$WASM_DIR/issuer_controller.wasm"
   expect_code desk "$DESK" "$DESK_WASM"
   if [ "$MARKET" = drill ]; then expect_code "drill desk" "$DRILL" "$DRILL_WASM"; fi
+  if [ "$MARKET" = earn ]; then
+    expect_code window "$WINDOW" "$WINDOW_WASM"
+    expect_view "the plain test dollars' admin" "$WINDOW" "$PLAIN" admin
+  fi
   expect_code "price feed" "$ORACLE" "$ORACLE_WASM"
   expect_code pool "$POOL" "$BLEND_WASM/pool.wasm"
   local hash
@@ -545,6 +594,9 @@ stage_trial() {
     trial_drill trial_drill_stop_ stop DRILL_STOP_ESCROW "$BORROW_ESCROW $DRILL_LOWER_ESCROW" || return 1
     postcondition oracle_ready "" || { echo "the price feed is not back at 1.00 after the drills" >&2; return 1; }
   fi
+  if [ "$MARKET" = earn ]; then
+    run trial_exchange invoke_node "$TRIAL_VISITOR" "$WINDOW" exchange "[$(A "$v"),$(I "$TRIAL_LEND")]" >/dev/null
+  fi
   stage_mark STAGE_TRIAL_DONE trial
 }
 
@@ -569,6 +621,7 @@ stage_extend() {
   contracts="$COVER_ADDR,$POOL,$NOTE_ADDR,$GOVERNOR_ADDR,$CONTROLLER,$ORACLE,$SHARE,$CASH,$BLND,$LP,$BACKSTOP,$COMET,$EMITTER,$FACTORY,$DESK"
   wasms=$(file_hash "$DESK_WASM"),$(file_hash "$QUOTE_WASM"),$(file_hash "$ORACLE_WASM")
   if [ "$MARKET" = drill ]; then contracts+=,$DRILL wasms+=,$(file_hash "$DRILL_WASM"); fi
+  if [ "$MARKET" = earn ]; then contracts+=,$PLAIN,$WINDOW wasms+=,$(file_hash "$WINDOW_WASM"); fi
   for f in cover covered_escrow note pool_governor issuer_controller; do wasms+=,$(file_hash "$WASM_DIR/$f.wasm"); done
   for f in pool backstop comet emitter pool_factory; do wasms+=,$(file_hash "$BLEND_WASM/$f.wasm"); done
   python3 "$OPEN_DIR/lifetimes.py" plan "$S" "$RPC" "$HORIZON" "$RECOVERY" "$plan" "$EXTEND_LEDGERS" "$contracts" "$wasms"
@@ -596,6 +649,9 @@ stage_market_json() {
     export "OPEN_OUT_$name=${!name}"
   done
   if [ "$MARKET" = drill ]; then export "OPEN_OUT_DRILL=$DRILL" "OPEN_OUT_DRILL_WASM_HASH=$DRILL_WASM_HASH"; fi
+  if [ "$MARKET" = earn ]; then
+    export "OPEN_OUT_PLAIN=$PLAIN" "OPEN_OUT_PLAIN_CODE=$PLAIN_CODE" "OPEN_OUT_WINDOW=$WINDOW" "OPEN_OUT_WINDOW_WASM_HASH=$WINDOW_WASM_HASH"
+  fi
   OPEN_OUT_CONTROLLER_WASM_HASH=$(file_hash "$WASM_DIR/issuer_controller.wasm") OPEN_OUT_LOCKED=${ACCOUNTS_LOCKED:-0} \
     python3 "$OPEN_DIR/write_market.py" "$RECOVERY" "$STATE_DIR/extended.json" "$MARKET_OUT" "$OPEN_RECORD"
   stage_mark STAGE_MARKET_JSON_DONE market_json
@@ -634,6 +690,7 @@ MSG
   local f
   local -a needed=("$DESK_WASM" "$ORACLE_WASM")
   if [ "$MARKET" = drill ]; then needed+=("$DRILL_WASM"); fi
+  if [ "$MARKET" = earn ]; then needed+=("$WINDOW_WASM"); fi
   for f in "${needed[@]}"; do [ -f "$f" ] || refuse "$f is missing"; done
   verify_frozen_wasm "$WASM_DIR" || return "$REFUSED"
   ensure_local_network
