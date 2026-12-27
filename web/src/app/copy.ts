@@ -66,10 +66,11 @@ export const marketBox = {
   priceValue: "1.00 test dollars",
   most: "Borrow at most",
   mostValue: "80% of the price",
-  pool: "Dollars in the pool",
+  pool: "Lent to the pool",
   used: "Borrowed now",
   unread: "Not read yet",
-  one: "This is the one market here. We would give each real fund a market of its own.",
+  receipt: "We fixed the price at 1.00. The pool holds a receipt for your shares, one for each share.",
+  one: "Borrow, Lend, Back a loan and Issuer all use this market. The auction drill has its own. A real fund would get a market of its own too.",
   poolLink: "Lending pool",
 } as const;
 export const YOU_BORROW = "You borrow";

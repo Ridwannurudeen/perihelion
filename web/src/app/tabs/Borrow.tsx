@@ -61,6 +61,7 @@ function MarketBox() {
       <details>
         <summary>{text.marketBox.more}</summary>
         <p>{text.marketBox.text(share.code, cash.code)}</p>
+        <p>{text.marketBox.receipt}</p>
         <p>{text.marketBox.one}</p>
         <div className="app-links">
           <OutLink href={assetUrl(share)}>{share.code}</OutLink>
