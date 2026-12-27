@@ -534,6 +534,23 @@ impl<'a> CoverFixture<'a> {
             Guard::Market,
             false,
             cash_c_factor,
+            None,
+        )
+    }
+
+    /// The standard market lending the cash asset that `make_cash` returns.
+    /// Blend's backstop token keeps its own ordinary dollar.
+    pub fn with_cash(make_cash: fn(&Env, &Address) -> Asset<'a>) -> CoverFixture<'a> {
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::Market,
+            false,
+            CASH_C_FACTOR,
+            Some(make_cash),
         )
     }
 
@@ -551,6 +568,7 @@ impl<'a> CoverFixture<'a> {
             Guard::Market,
             true,
             CASH_C_FACTOR,
+            None,
         )
     }
 
@@ -567,6 +585,7 @@ impl<'a> CoverFixture<'a> {
             Guard::Market,
             true,
             CASH_C_FACTOR,
+            None,
         )
     }
 
@@ -582,13 +601,24 @@ impl<'a> CoverFixture<'a> {
             Guard::Market,
             true,
             CASH_C_FACTOR,
+            None,
         )
     }
 
     /// The governor took over a pool where NOTE is not listed yet, so the
     /// governor makes NOTE's first listing.
     pub fn with_unlisted_note() -> CoverFixture<'a> {
-        Self::build(0, 1, None, None, true, Guard::Market, true, CASH_C_FACTOR)
+        Self::build(
+            0,
+            1,
+            None,
+            None,
+            true,
+            Guard::Market,
+            true,
+            CASH_C_FACTOR,
+            None,
+        )
     }
 
     /// The standard market, but its governor was built to guard a different
@@ -603,6 +633,7 @@ impl<'a> CoverFixture<'a> {
             Guard::OtherNote,
             true,
             CASH_C_FACTOR,
+            None,
         )
     }
 
@@ -618,6 +649,7 @@ impl<'a> CoverFixture<'a> {
             Guard::OtherCash,
             true,
             CASH_C_FACTOR,
+            None,
         )
     }
 
@@ -630,6 +662,7 @@ impl<'a> CoverFixture<'a> {
         guard: Guard,
         snapshots: bool,
         cash_c_factor: u32,
+        make_cash: Option<fn(&Env, &Address) -> Asset<'a>>,
     ) -> CoverFixture<'a> {
         let mut e = Env::default();
         if !snapshots {
@@ -652,7 +685,16 @@ impl<'a> CoverFixture<'a> {
         let cover_id = Address::generate(&e);
 
         let blnd = Asset::new(&e, &admin);
-        let usdc = Asset::new(&e, &admin);
+        let backstop_usd = Asset::new(&e, &admin);
+        let usdc = match make_cash {
+            Some(make_cash) => make_cash(&e, &admin),
+            None => Asset {
+                admin: StellarAssetClient::new(&e, &backstop_usd.id),
+                token: TokenClient::new(&e, &backstop_usd.id),
+                id: backstop_usd.id.clone(),
+                asset: backstop_usd.asset.clone(),
+            },
+        };
         let gated_sac = e.register_stellar_asset_contract_v2(admin.clone());
         gated_sac.issuer().set_flag(IssuerFlags::RequiredFlag);
         gated_sac.issuer().set_flag(IssuerFlags::RevocableFlag);
@@ -669,10 +711,10 @@ impl<'a> CoverFixture<'a> {
         let lp_id = e.register(comet::WASM, ());
         let lp = comet::Client::new(&e, &lp_id);
         blnd.admin.mint(&admin, &(1_000 * SCALAR_7));
-        usdc.admin.mint(&admin, &(25 * SCALAR_7));
+        backstop_usd.admin.mint(&admin, &(25 * SCALAR_7));
         lp.init(
             &admin,
-            &vec![&e, blnd.id.clone(), usdc.id.clone()],
+            &vec![&e, blnd.id.clone(), backstop_usd.id.clone()],
             &vec![&e, 0_8000000, 0_2000000],
             &vec![&e, 1_000 * SCALAR_7, 25 * SCALAR_7],
             &0_0030000,
@@ -693,7 +735,7 @@ impl<'a> CoverFixture<'a> {
                 lp_id.clone(),
                 emitter_id.clone(),
                 blnd.id.clone(),
-                usdc.id.clone(),
+                backstop_usd.id.clone(),
                 factory_id.clone(),
                 Vec::<(Address, i128)>::new(&e),
             ),
@@ -769,7 +811,7 @@ impl<'a> CoverFixture<'a> {
         }
 
         blnd.admin.mint(&whale, &(110_000_000 * SCALAR_7));
-        usdc.admin.mint(&whale, &(2_600_000 * SCALAR_7));
+        backstop_usd.admin.mint(&whale, &(2_600_000 * SCALAR_7));
         lp.join_pool(
             &(10_000_000 * SCALAR_7),
             &vec![&e, 110_000_000 * SCALAR_7, 2_600_000 * SCALAR_7],
