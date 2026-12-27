@@ -532,6 +532,44 @@ test("fails when the served loan evidence is not byte for byte the build file", 
   }
 });
 
+test("accepts the earning loans' record as the build has it, and only that way", async () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "check-site-dist-"));
+  try {
+    const hash = "ea".repeat(32);
+    const contract = `C${"F".repeat(55)}`;
+    const appJs = `${defaultAppJs()}\nconst earning = ["${contract}", "${hash}"];\n`;
+    const body = JSON.stringify({
+      schemaVersion: 1,
+      network: "testnet",
+      contracts: { window: contract },
+      loans: { A: { transactions: { settle: { hash } } } },
+    });
+    mkdirSync(path.join(dist, "deployments"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), defaultHtml("/"));
+    writeFileSync(path.join(dist, "deployments", "testnet.json"), defaultDeployment);
+    writeFileSync(path.join(dist, "deployments", "earn-loans.json"), body);
+    const serve = (text) => ({
+      appJs,
+      distDir: dist,
+      extraFiles: { "/deployments/earn-loans.json": { body: text, type: "application/json; charset=utf-8" } },
+    });
+    assert.deepEqual((await run(serve(body))).failures, []);
+    assertFailure(
+      await run(serve(`${body}\n`)),
+      /public \/deployments\/earn-loans\.json is not byte for byte the build file/,
+    );
+    const without = await run({ appJs, distDir: dist });
+    assertFailure(without, /public \/deployments\/earn-loans\.json: expected 200/);
+    assertFailure(without, new RegExp(`transaction hash ${hash}`));
+    assertFailure(
+      await run(serve(body.replace("testnet", "local"))),
+      /local-network record served at \/deployments\/earn-loans\.json/,
+    );
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
 const sandboxId = `C${"D".repeat(55)}`;
 const sandboxBody = JSON.stringify({ network: "testnet", contracts: { desk: sandboxId } });
 const tryPage = { body: defaultHtml("/try"), type: "text/html; charset=utf-8" };

@@ -413,6 +413,8 @@ export const back = {
   dueMore: (count: number) => `Show ${count} more`,
   another: "Back another loan",
   risk: "What a buyer risks",
+  waits: "The cash you lock here does not grow while it waits.",
+  waitsLink: "Can locked cash earn?",
   risks: (locked: string, loan: string, shares: string, fee: string) => [
     { when: "The borrower repays", what: `You get ${locked} back and keep the ${fee} fee.` },
     { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. For that you get ${shares} shares, priced at ${shares}, and the rest of your cash back.` },

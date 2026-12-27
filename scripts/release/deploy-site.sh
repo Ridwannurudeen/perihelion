@@ -837,6 +837,7 @@ const allowedDeployments = new Set([
   "deployments/title-history.json",
   "deployments/evidence.json",
   "deployments/loan-evidence.json",
+  "deployments/earn-loans.json",
   "deployments/sandbox.json",
   "deployments/open.json",
 ]);

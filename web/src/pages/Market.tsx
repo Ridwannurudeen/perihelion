@@ -304,6 +304,9 @@ export default function Market({
           We read other projects&apos; documents, not all of their code. The
           price is capital: at least one USDC stays locked for every USDC
           borrowed.{" "}
+          <a href="/economics#earning-cash">
+            Can that cash earn while it waits?
+          </a>{" "}
           {publicLoans > 0
             ? "Our own covered loans have run on Stellar testnet."
             : sandbox
