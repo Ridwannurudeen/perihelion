@@ -23,16 +23,22 @@ export function AssetCheck({ fileUrl }: { fileUrl: (file: string) => string | nu
           </button>
         ))}
       </div>
-      <div className="asset-answer" aria-live="polite">
+      <div className="asset-answer">
         <p className="asset-name">
           {asset.code}, {asset.name}
         </p>
-        <h3>{asset.verdict}</h3>
+        <h3 aria-live="polite">{asset.verdict}</h3>
         <p>{asset.why}</p>
         <dl>
           <dt>Cashing out</dt>
           <dd>
-            {asset.cashOut} <a href={asset.source.url}>{asset.source.label}</a>
+            {asset.cashOut}
+            {asset.sources.map((source, index) => (
+              <span key={source.url}>
+                {index === 0 ? " " : ", "}
+                <a href={source.url}>{source.label}</a>
+              </span>
+            ))}
           </dd>
           <dt>Issuer&apos;s powers</dt>
           <dd>{asset.controls}</dd>
@@ -72,7 +78,7 @@ export function AssetCheck({ fileUrl }: { fileUrl: (file: string) => string | nu
 
 const ANSWERS = {
   sell: "Sell. It costs less than this loan.",
-  borrow: "A loan could make sense.",
+  borrow: "On cost alone, a loan comes out ahead.",
   wait: "Wait. Your cash arrives today.",
 } as const;
 
@@ -87,7 +93,7 @@ export function SellOrBorrow() {
   const valid =
     dollars !== "" && amount > 0 && amount <= 1e9 &&
     days !== "" && Number.isInteger(wait) && wait >= 0 && wait <= 365 &&
-    (!canSell || (loss !== "" && lost >= 0 && lost <= 100));
+    (!canSell || (loss !== "" && lost >= 0 && lost < 100));
   const choice = valid ? sellOrBorrow(amount, wait, canSell ? lost : null) : null;
   return (
     <div className="asset-check">
@@ -111,10 +117,10 @@ export function SellOrBorrow() {
           </label>
         ) : null}
       </div>
-      <div className="asset-answer" aria-live="polite">
+      <div className="asset-answer">
         {choice ? (
           <>
-            <h3>{ANSWERS[choice.answer]}</h3>
+            <h3 aria-live="polite">{ANSWERS[choice.answer]}</h3>
             <p>
               {choice.sellCost === null
                 ? "You cannot sell. "
@@ -123,13 +129,13 @@ export function SellOrBorrow() {
             </p>
             {choice.answer === "borrow" ? (
               <p>
-                It is still a risk: if you do not repay, or the share price falls by about 0.6%, you can lose
+                You cannot take one yet: Perihelion runs only on testnet. It would also be a risk: if you do not repay, or the share price falls by about 0.6%, you can lose
                 the shares.
               </p>
             ) : null}
           </>
         ) : (
-          <p>Enter an amount, up to 365 whole days, and a loss between 0 and 100.</p>
+          <p>Enter an amount, up to 365 whole days, and a loss from 0 to under 100.</p>
         )}
         <p>
           Our example terms, not market prices: {DIRECT_LOAN_PERCENT}% a year to the lender, and{" "}

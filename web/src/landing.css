@@ -1432,7 +1432,7 @@ footer [aria-current] {
 .asset-picks button {
   min-height: 44px;
   padding: 9px 16px;
-  border: 1px solid #b9b3a8;
+  border: 1px solid #857f75;
   border-radius: 999px;
   background: transparent;
   color: var(--ink);
@@ -1511,7 +1511,7 @@ footer [aria-current] {
   width: 100%;
   min-height: 44px;
   padding: 9px 12px;
-  border: 1px solid #b9b3a8;
+  border: 1px solid #857f75;
   border-radius: 10px;
   background: #fffefb;
   color: var(--ink);

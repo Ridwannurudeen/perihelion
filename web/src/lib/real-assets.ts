@@ -11,7 +11,7 @@ export type RealAsset = {
   verdict: string;
   why: string;
   cashOut: string;
-  source: { label: string; url: string };
+  sources: readonly { label: string; url: string }[];
   controls: string;
   holders: string;
   /** Result files in scripts/market. */
@@ -29,18 +29,21 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     name: "SpaceX bond",
     issuer: "GCYVGZHMNWII6F3JHBPERKFCRSPS7NOMKOCFXDP2QD62ZE3JKF3465FL",
     verdict: "The clearest need we found, but not ready",
-    why: "We found no other way for a holder to get dollars before 2029. Its token has the controls our contracts are built for.",
-    cashOut: `The bond ends on 30 January 2029, and its issuer may extend it to 2031. It pays no regular interest. ${NO_ROUTE}`,
-    source: {
-      label: "The bond's terms, in German",
-      url: "https://de000a4argt1.register.nyala.de/Anleihebedingungen_SpaceX_Token_ISIN_DE000A4ARGT1.pdf",
-    },
+    why: "We found no way for a holder to cash out on request before 2029. Its token has the controls our contracts are built for.",
+    cashOut: `The bond is due to end on 30 January 2029 and pays in euros, with no regular interest. Its issuer may extend it to 2031 or repay it early. ${NO_ROUTE}`,
+    sources: [
+      {
+        label: "The bond's terms, in German",
+        url: "https://de000a4argt1.register.nyala.de/Anleihebedingungen_SpaceX_Token_ISIN_DE000A4ARGT1.pdf",
+      },
+    ],
     controls: ALL_CONTROLS,
     holders: "101 approved accounts hold it, and all 101 can sign for themselves. One account holds 82%.",
     files: ["holder-scan-spx-2026-12-27.json", "exit-check-2026-12-27.json"],
     blockers: [
-      "We found no price source a loan could rely on. The bond follows the value of SpaceX shares.",
-      "The issuer has to approve our contracts. The terms say the bond can be transferred, but a German register records every transfer, and nobody has confirmed that a contract may hold it.",
+      "SpaceX shares have a public price, but we found none for this bond, which pays face value plus 85% of the issuer's gain on its stake.",
+      "The borrower would have to repay a short loan from other money, long before the bond pays.",
+      "The issuer has to approve our contracts. The terms say the bond can be transferred, but a German register records every transfer, and nobody has confirmed that a contract may hold it. The file we read does not match the fingerprint in the token's own listing.",
       "A buyer has to be willing to hold it until 2029 or later, and would want a larger discount than in our example.",
     ],
   },
@@ -51,10 +54,12 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     verdict: "Slow to cash out, but we cannot check it yet",
     why: "Waiting for the next quarter is the kind of delay a loan can bridge.",
     cashOut: "It expects to let investors cash out once a quarter, within limits, and has no public secondary market.",
-    source: {
-      label: "Launch release",
-      url: "https://www.crypto-reporter.com/newsfeed/victory-park-capital-and-tradable-launch-valts-tokenizing-access-to-asset-backed-credit-132476/",
-    },
+    sources: [
+      {
+        label: "Launch release",
+        url: "https://www.crypto-reporter.com/newsfeed/victory-park-capital-and-tradable-launch-valts-tokenizing-access-to-asset-backed-credit-132476/",
+      },
+    ],
     controls: "Unknown. We did not find its token on the public ledger.",
     holders: "Unknown.",
     files: [],
@@ -67,10 +72,12 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     verdict: "Could fit, but the wait is short",
     why: "The fund pays within days, so a loan bridges very little.",
     cashOut: `Daily liquidity, paid two days after the request. ${NO_ROUTE}`,
-    source: {
-      label: "WisdomTree's release",
-      url: "https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of",
-    },
+    sources: [
+      {
+        label: "WisdomTree's release",
+        url: "https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of",
+      },
+    ],
     controls: ALL_CONTROLS,
     holders: "49 approved accounts hold it, and 48 can sign for themselves. One account holds about three quarters.",
     files: ["holder-scan-crdt-2026-12-27.json", "exit-check-2026-12-27.json"],
@@ -84,7 +91,10 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     why: "It can be sold or redeemed quickly. A loan helps only when the fund's dealer has paused, the position is too large, or the holder wants to keep the shares.",
     cashOut:
       "The fund redeems daily, and WisdomTree's own dealer buys shares while it has room. The ledger showed no other way to sell it for USDC on 27 December 2026.",
-    source: { label: "RedStone's redemption table", url: REDSTONE },
+    sources: [
+      { label: "WisdomTree's fund FAQ", url: "https://dataspanapi.wisdomtree.com/pdr/documents/WEBSITE_FUND_DETAILS/WDT/US/EN-US/WTGXX_3/" },
+      { label: "RedStone's redemption table", url: REDSTONE },
+    ],
     controls: ALL_CONTROLS,
     holders: "597 approved accounts held it on 24 December 2026, and 595 could sign for themselves.",
     files: ["holder-scan-2026-12-24.json", "exit-check-2026-12-27.json"],
@@ -97,7 +107,7 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     verdict: "Not without new signers",
     why: "It is far larger than WTGX on Stellar, but its holders cannot open a loan by themselves.",
     cashOut: `The fund redeems daily. ${NO_ROUTE}`,
-    source: { label: "RedStone's redemption table", url: REDSTONE },
+    sources: [{ label: "RedStone's redemption table", url: REDSTONE }],
     controls: ALL_CONTROLS,
     holders: "1,021 approved accounts held it on 24 December 2026, and none could sign alone. Shared outside keys have to sign.",
     files: ["holder-scan-2026-12-24.json", "exit-check-2026-12-27.json"],
@@ -111,7 +121,7 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     why: "A lender that ends up with it can sell it at once, so nobody has to lock cash first.",
     cashOut:
       "On 27 December 2026 the ledger quoted 96,644 USDC for 1.6 million units, about 0.05% less per unit than for 160,000.",
-    source: { label: "RedStone's redemption table", url: REDSTONE },
+    sources: [{ label: "RedStone's redemption table", url: REDSTONE }],
     controls: "Anyone can hold it. The issuer can freeze and take back.",
     holders: "Not scanned.",
     files: ["exit-check-2026-12-27.json"],

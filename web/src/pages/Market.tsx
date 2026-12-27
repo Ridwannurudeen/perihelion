@@ -135,8 +135,9 @@ export default function Market({
             RedStone&apos;s report of October 2026
           </a>
           , the co-founder and CEO of Templar, which lends on Stellar, says that
-          gated fund tokens would need “approved liquidators” and a dependable
-          way to redeem before it could responsibly lend against them.
+          gated fund tokens would need “approved liquidators” and an assured
+          way to redeem before it could responsibly lend against them. The
+          quote is in a picture in the report.
         </p>
         <p>
           <strong>What we do.</strong> A buyer locks the cash before the loan
@@ -160,7 +161,9 @@ export default function Market({
           </a>{" "}
           for Aave Horizon. It noted that three firms had only indicated how much
           they could buy in a liquidation, with no committed facility or agreed
-          response time. It wants those terms confirmed before the fund goes live.
+          response time. It wants
+          those terms confirmed before the fund goes live, and the issuer is
+          formalizing them.
         </p>
         <p>
           <strong>What we do.</strong> The buyer&apos;s cash is in the
@@ -188,8 +191,8 @@ export default function Market({
         </p>
         <p>
           <strong>Where we fall short.</strong> Octarine plans auctions among
-          several buyers, which can use the same cash for many loans. Ours locks
-          one buyer&apos;s cash for one loan.
+          several buyers. As we read it, the same cash could then back many
+          loans. Ours locks one buyer&apos;s cash for one loan.
         </p>
       </section>
       <section id="assets">
@@ -308,8 +311,8 @@ export default function Market({
               : "Our own covered loans have run locally, not yet on a public network."}
         </p>
         <p>
-          The closest projects we found, nearest first. All but Standby have run
-          on Stellar testnet:
+          The closest projects we found, nearest first. All but Standby
+          (kunal-drall) have run on Stellar testnet:
         </p>
         <ul>
           <li>
@@ -328,14 +331,25 @@ export default function Market({
             found no handling of a take-back in its repository.
           </li>
           <li>
-            <a href="https://github.com/kunal-drall/Standby">Standby</a>, built
-            for another chain, locks buyers&apos; cash for each loan too. When
+            <a href="https://github.com/barisyzici/standby">
+              Standby (barisyzici)
+            </a>{" "}
+            locks buyers&apos; cash for a whole Blend pool and never values the
+            pool&apos;s collateral above that cash. The issuer must approve its
+            contract, and we found no handling of a freeze or a take-back.
+          </li>
+          <li>
+            <a href="https://github.com/kunal-drall/Standby">
+              Standby (kunal-drall)
+            </a>
+            , a different project built for another chain, locks buyers&apos; cash for each loan too. When
             the issuer pauses its shares, that loan cannot be settled.
           </li>
           <li>
-            <a href="https://github.com/jemaa3/covenant">Covenant</a> makes the
-            issuer repay the lender before it can take shares back. The
-            issuer has to set up its pool or its Blend adapter, and no
+            <a href="https://github.com/jemaa3/covenant">Covenant</a> stops the
+            issuer from freezing a pool it protects, and makes it repay the
+            lender before it can take shares back. The issuer has to set up its
+            pool or its Blend adapter, and no
             buyer&apos;s cash is locked ahead.
           </li>
           <li>

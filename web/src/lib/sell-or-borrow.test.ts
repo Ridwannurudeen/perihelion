@@ -7,6 +7,10 @@ it("charges the example fee plus the example interest", () => {
   expect(borrowCost).toBeCloseTo(Number(exampleFee(30)) + (850 * 0.05 * 30) / 365, 2);
 });
 
+it("counts the extra shares sold to raise the full amount at a loss", () => {
+  expect(sellOrBorrow(850, 30, 50).sellCost).toBe(850);
+});
+
 it("says sell when a sale is cheaper, borrow when it is dearer or impossible, wait when cash is due today", () => {
   expect(sellOrBorrow(850, 30, 0).answer).toBe("sell");
   expect(sellOrBorrow(850, 30, 10).answer).toBe("borrow");
