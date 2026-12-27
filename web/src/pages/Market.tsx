@@ -263,8 +263,8 @@ export default function Market({
           must still approve each loan&apos;s escrow.
         </p>
         <p>
-          We would integrate WisdomTree&apos;s WTGX first, because its rules
-          match what we built and most funded accounts can sign for themselves.
+          The simplest first integration is WisdomTree&apos;s WTGX, because its
+          rules match what we built and most funded accounts can sign for themselves.
           It can be sold or redeemed quickly, so the need there is narrow: an
           empty dealer inventory, a large position, or a holder who does not
           want to sell. No issuer has joined yet.
@@ -291,9 +291,9 @@ export default function Market({
           found no other project on any chain where cash that a buyer locked for
           one loan before it opened still goes to the lender after the fund
           company freezes the pledged shares or takes them back; in the closest
-          ones we read that lock a buyer&apos;s cash ahead, such a freeze stops
-          the payment and a take-back is the lender&apos;s loss or is not
-          handled. That covers on-chain projects; in ordinary finance, a
+          ones we read that lock a buyer&apos;s cash ahead, a freeze of the
+          account that holds the shares stops the payment and a take-back is the
+          lender&apos;s loss or is not handled. That covers on-chain projects; in ordinary finance, a
           cash-backed guarantee has long done this.
         </p>
         <p>
@@ -335,15 +335,16 @@ export default function Market({
               Standby (barisyzici)
             </a>{" "}
             locks buyers&apos; cash for a whole Blend pool and never values the
-            pool&apos;s collateral above that cash. The issuer must approve its
-            contract, and we found no handling of a freeze or a take-back.
+            pool&apos;s collateral above that cash. For a gated fund the issuer
+            must approve its contract, and we found no handling of a freeze or a take-back.
           </li>
           <li>
             <a href="https://github.com/kunal-drall/Standby">
               Standby (kunal-drall)
             </a>
             , a different project built for another chain, locks buyers&apos; cash for each loan too. When
-            the issuer pauses its shares, that loan cannot be settled.
+            the issuer pauses its shares, that loan cannot be settled until the
+            pause is lifted.
           </li>
           <li>
             <a href="https://github.com/jemaa3/covenant">Covenant</a> stops the
@@ -365,6 +366,22 @@ export default function Market({
             </a>{" "}
             make liquidations on Blend work with a liquidator the issuer has
             approved.
+          </li>
+          <li>
+            <a href="https://github.com/0xdopewilly/curb">Curb</a> buys fund
+            shares at the fund&apos;s own price, less a small fee, and since 26
+            December also from liquidations on Blend&apos;s unchanged code. It
+            reserves no cash for a particular loan.
+          </li>
+          <li>
+            <a href="https://github.com/Marvy247/Apstar">Apstar</a> is a desk for
+            fixed-term loans against tokenized Treasuries. After a default its
+            lender receives shares, not a buyer&apos;s cash.
+          </li>
+          <li>
+            <a href="https://github.com/noutbook2000/ratchet">Ratchet</a> covers
+            losses in a vault, not in a loan. Its backers can lock vault shares
+            that go on earning.
           </li>
         </ul>
       </section>

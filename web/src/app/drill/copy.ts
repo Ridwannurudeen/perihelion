@@ -86,8 +86,8 @@ export const others = {
       ? "Nobody else's loan moved. The other open loan here still has a price of 1.00."
       : `Nobody else's loan moved. The other ${count} open loans here still have a price of 1.00.`,
   title: "Other people's loans in an auction now",
-  text: "Anyone may close these. You pay nothing: the locked cash pays the lenders.",
+  text: "Anyone may close these. The locked cash pays the lenders, and you pay only the network fee.",
   row: (loan: string) => `A loan of ${loan}`,
   button: "Close this loan",
-  done: "You closed someone else's loan. You paid nothing.",
+  done: "You closed someone else's loan. You paid only the network fee.",
 } as const;

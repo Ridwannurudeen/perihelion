@@ -134,7 +134,7 @@ describe("landing links", () => {
       "Test assets, a mock price, our own accounts, and our own copy of unmodified Blend v2.",
     );
     expect(html).toContain(
-      "Its issuer would approve each loan&#x27;s own contract, never the lending pool. It has not joined.",
+      "WTGX&#x27;s issuer would approve each loan&#x27;s own contract, never the lending pool. It has not joined.",
     );
     expect(html).toContain(
       "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
@@ -143,8 +143,14 @@ describe("landing links", () => {
       "On 592 of the 594 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan. On the 1,019 that hold Franklin Templeton&#x27;s BENJI, none can.",
     );
     expect(html).toContain('href="/market#holders">The scan and the market</a>');
+    expect(html).toContain("shares are slow to cash out");
+    expect(html).toContain('href="/market#assets">Six real assets, checked</a>');
+    expect(html).toContain("the simplest first integration. It often sells quickly, so the need there is narrow");
     const actions = actionsOf(html);
-    expect((actions.match(/<a /g) ?? []).length).toBe(2);
+    expect((actions.match(/<a /g) ?? []).length).toBe(3);
+    expect(actions).toContain(
+      '<a class="film-link" href="https://youtu.be/N64U09xBCAU">Watch the film, 3 minutes</a>',
+    );
     expect(actions).toContain(
       '<a class="launch" href="/security#measured">See the frozen loan test</a>',
     );
@@ -153,11 +159,11 @@ describe("landing links", () => {
     expect(html).not.toContain('href="/try"');
   });
 
-  it("shows two first-screen buttons once the practice market exists: borrow first, then the issuer's seat", () => {
+  it("shows two first-screen buttons and the film once the practice market exists: borrow first, then the issuer's seat", () => {
     const shown = actionsOf(
       renderToStaticMarkup(createElement(Landing, { evidence: null, sandbox: true })),
     );
-    expect((shown.match(/<a /g) ?? []).length).toBe(2);
+    expect((shown.match(/<a /g) ?? []).length).toBe(3);
     expect(shown).toContain('<a class="launch" href="/app">Open app</a>');
     expect(shown).toContain('href="/try">Play the issuer</a>');
     expect(
@@ -198,7 +204,7 @@ describe("landing links", () => {
       "The issuer froze the shares, a separate test account closed the loan, and the lenders were repaid.",
     );
     expect(html).toContain('<a class="launch" href="/app?loan=frozen">See the frozen loan</a>');
-    expect(actionsOf(html).match(/<a /g)).toHaveLength(1);
+    expect(actionsOf(html).match(/<a /g)).toHaveLength(2);
     for (const ending of ["frozen", "repaid", "liquidated", "clawback"]) {
       expect(html).toContain(`href="/app?loan=${ending}"`);
     }

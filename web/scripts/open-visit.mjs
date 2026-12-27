@@ -255,10 +255,10 @@ const PATHS = {
     });
     const at = Date.now();
     await due.first().getByRole("button", { name: "Close this due loan" }).click();
-    await stranger.see(stranger.main.locator(".app-notice").filter({ hasText: /You closed .*paid nothing/ }), "the closed loan");
+    await stranger.see(stranger.main.locator(".app-notice").filter({ hasText: /You closed .*paid only the network fee/ }), "the closed loan");
     presses.push({ path: path.label, name: "stranger", label: "Close this due loan", took: Date.now() - at });
     console.log(`${seconds(Date.now() - began).padStart(7)}s  ${seconds(Date.now() - at).padStart(6)}s  ${path.label}  stranger: Close this due loan`);
-    must((await stranger.balance("Test dollars")) === 10_000, "the stranger paid nothing");
+    must((await stranger.balance("Test dollars")) === 10_000, "the stranger paid no test dollars");
     await borrower.see(paidInFull(borrower), "how the loan ended", PAGE_MS);
     must((await borrower.balance("Test shares")) === 9_500, "the borrower gave up 500 shares");
     await idle(() => buyer.button("Let the locked cash pay").waitFor({ timeout: DUE_MS }));

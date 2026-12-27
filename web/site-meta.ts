@@ -8,7 +8,7 @@ import {
   shareImagePath,
   type Route,
 } from "./src/routes.ts";
-import { shareCard } from "./src/share.ts";
+import { homeCard, shareCard } from "./src/share.ts";
 import { isLoopbackHost } from "./src/lib/loopback.ts";
 import { LANDING_HEADLINE, bootShellHtml } from "./src/boot.ts";
 import { buildReleaseMarker, type ReleaseMarkerInput } from "./src/lib/site-build.ts";
@@ -113,7 +113,7 @@ export function siteMeta(options: SiteMetaOptions = {}): Plugin {
   for (const path of paths) {
     assets.set(shareImagePath(path, "svg"), [
       "image/svg+xml",
-      shareCard(allRoutes[path][1]),
+      path === "/" ? homeCard() : shareCard(allRoutes[path][1]),
     ]);
   }
 

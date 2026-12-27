@@ -63,6 +63,9 @@ export function Issuer() {
               </div>
             ))}
           </dl>
+          <p>
+            <a href={text.LIMITS.href}>{text.LIMITS.text}</a>
+          </p>
         </section>
       </div>
     </div>

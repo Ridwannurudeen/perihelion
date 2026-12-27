@@ -914,6 +914,14 @@ footer [aria-current] {
   border-color: var(--ink);
   color: var(--ink);
 }
+.film-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .steps-note {
   margin-top: 24px;
   font-size: 0.95rem;

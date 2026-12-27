@@ -8,7 +8,7 @@ import type { SandboxNetwork } from "./market";
 
 export const BORROW_HEADING = "Try a loan that survives a freeze";
 export const BORROW_LEAD =
-  "Borrow 800 test dollars against fund shares, freeze the shares, and watch the lenders get paid anyway. No wallet, no sign-up.";
+  "Borrow 800 test dollars against fund shares, freeze the shares, and watch the locked cash pay the lenders. No wallet, no sign-up.";
 
 export function honestLine(network: SandboxNetwork): string {
   const where =

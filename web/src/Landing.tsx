@@ -172,6 +172,9 @@ export default function Landing({
                 ) : null}
               </>
             )}
+            <a className="film-link" href="https://youtu.be/N64U09xBCAU">
+              Watch the film, 3 minutes
+            </a>
           </div>
           {sandboxReady ? (
             <p className="intro-note">
@@ -259,11 +262,19 @@ export default function Landing({
         <h2>Who would use it first?</h2>
         <div>
           <p>
-            A company that holds WisdomTree&apos;s WTGX and needs USDC after the
-            fund&apos;s cut-off, 3:30 p.m. in New York, when the fund&apos;s
-            dealer has paused trading, the position is too large for it, or the
-            company does not want to sell. We have not yet confirmed with a
-            holder how often that happens.
+            We expect the need to be largest where shares are slow to cash out.
+            One example is a SpaceX-linked bond on Stellar, due to end in 2029.
+            We found no way to sell it for USDC on the ledger and no price
+            source for it, and its issuer has not joined.{" "}
+            <a href="/market#assets">Six real assets, checked</a>
+          </p>
+          <p>
+            WisdomTree&apos;s WTGX is the simplest first integration. It often
+            sells quickly, so the need there is narrow: a company that holds it
+            and needs USDC after the fund&apos;s cut-off, 3:30 p.m. in New York,
+            when the fund&apos;s dealer has paused trading, the position is too
+            large for it, or the company does not want to sell. We have not yet
+            confirmed with a holder how often that happens.
           </p>
           <p>
             We scanned the holders of two tokenized funds on Stellar on 22
@@ -273,9 +284,8 @@ export default function Landing({
             can.
           </p>
           <p>
-            So WTGX is our first target. Its issuer would approve each
-            loan&apos;s own contract, never the lending pool. It has not
-            joined.{" "}
+            WTGX&apos;s issuer would approve each loan&apos;s own contract,
+            never the lending pool. It has not joined.{" "}
             <a href="/market#holders">The scan and the market</a>
           </p>
         </div>

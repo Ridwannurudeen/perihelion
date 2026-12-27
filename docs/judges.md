@@ -2,6 +2,16 @@
 
 **The claim: if the shares freeze, locked cash repays the lender.** A fund company, the issuer, can freeze its shares or take them back. If the borrower then does not pay, the lender may have nothing to sell. Before a loan against tokenized fund shares opens, a buyer who wants those shares at a discount locks at least as much USDC as is lent. If the fund company freezes the shares or takes them back, that cash can repay the lender once the loan is due or in liquidation. Anyone can make that repayment. If the shares are frozen, the buyer waits for them; if they are taken back, the buyer loses the cash used. The borrower can close the loan from that cash at any time. Stellar testnet, test money, our own accounts.
 
+## What is different from plain Blend
+
+Shares placed straight in Blend, with the same cash locked, could also be repaid during a freeze ([our test](../SECURITY.md#raw-shares-with-the-same-cash)). Ours differs in three ways:
+
+1. **The shares never enter the pool.** Each loan's own contract holds them, and Blend's code is unchanged.
+2. **The issuer never has to approve the pool.** It approves our `cover` contract, each loan's contract and anyone who is to receive the shares.
+3. **A take-back from one open loan leaves other open loans alone.** From a shared pool it can fall on another borrower. Bidders who won shares in liquidations do share one pool, so they can lose together.
+
+See it on record: [the frozen loan](https://perihelion.gudman.xyz/app?loan=frozen) and [the taken-back loan](https://perihelion.gudman.xyz/app?loan=clawback).
+
 ## Try it: four presses, no wallet
 
 Open [the app](https://perihelion.gudman.xyz/app). Each step after the first is a testnet transaction with a "Proof" link.
@@ -15,23 +25,17 @@ Open [the app](https://perihelion.gudman.xyz/app). Each step after the first is 
 
 In the app one person can give every order. On 24 December separate test accounts of ours did it: the one playing the issuer [froze a loan's shares](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50), and once it was due an account with no part in the loan [closed it](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c). That account paid only the network fee.
 
-## What is different
+## What is different from other projects
 
 **The buyer pays first and carries the risk.** Others lock a buyer's cash too. In the closest, [Stayput](https://github.com/Hilda26/stayput), the buyer pays only for shares that can still be handed over, so a freeze makes its lender wait. [See that rule and ours side by side](https://perihelion.gudman.xyz/try), in contracts we wrote. [All the projects we compared](market.md#how-it-differs).
 
-Why not put the shares in Blend with the same cash locked? That loan could also be repaid during a freeze ([our test](../SECURITY.md#raw-shares-with-the-same-cash)). But ours differs in three ways:
-
-1. **The shares never enter the pool.** Each loan's own contract holds them, and Blend's code is unchanged.
-2. **The issuer never has to approve the pool.** It approves our `cover` contract, each loan's contract and anyone who is to receive the shares.
-3. **A take-back from one open loan leaves other borrowers alone.** From a shared pool it can fall on one of them. Bidders who won shares in liquidations do share one pool, so they can lose together.
-
 ## Who needs it
 
-- **Lenders have said so in public,** though not about us. The head of Templar, which lends on Stellar, [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens. LlamaRisk, reviewing a fund for Aave, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it. In Perihelion the buyer's cash is locked before the loan opens. The buyer, not the lender, waits for the fund. [All three statements, and where we fall short](market.md#what-lenders-asked-for).
+- **Lenders have said so in public,** though not about us. The head of Templar, which lends on Stellar, [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens (the quote is in a picture on that page). LlamaRisk, reviewing a fund for Aave, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it. In Perihelion the buyer's cash is locked before the loan opens. The buyer, not the lender, waits for the fund. [The full list, and where we fall short](market.md#what-lenders-asked-for).
 - **A real asset with that problem:** a [$26.9 million SpaceX bond](market.md#first-customer) on Stellar due to end in 2029, with no sale route on the ledger. We found no price source for it yet, and its issuer has not joined. [Check six real assets](https://perihelion.gudman.xyz/market#assets), including one that does not need us.
-
-- **The borrower** holds fund shares that are slow to cash out and needs dollars now. We would integrate WisdomTree's WTGX first: on 592 of its 594 approved accounts with a balance, the holder's own key can approve a loan ([our scan](../scripts/market/holder-scan-2026-12-22.json)). WTGX itself sells quickly, so the need there is narrow.
+- **The borrower** holds fund shares that are slow to cash out and needs dollars now.
 - **The buyer** is a dealer who wants the shares at a discount. In our example it locks 860 USDC behind an 850 USDC loan. It is paid 4.24 at the start for 30 days. If the loan is not repaid, it can also collect 1,000 shares for about 850, unless outside bidders took some or the issuer freezes or takes them. It carries the take-back risk because it chose shares and an issuer it knows. A dealer that does not want the shares should simply lend.
+- **The simplest first integration** is WisdomTree's WTGX: on 592 of its 594 approved accounts with a balance, the holder's own key can approve a loan ([our scan](../scripts/market/holder-scan-2026-12-22.json)). It sells quickly, so the need there is narrow, and its issuer has not joined.
 - **The gap:** in October 2026 about 0.1% of real-world assets on Stellar was [lending collateral](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/). [More, with what is unproven](market.md).
 
 ## Limits

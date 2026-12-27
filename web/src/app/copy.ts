@@ -15,6 +15,11 @@ export const START_STEPS = {
 export const FOOT =
   "Test money only, on Stellar's public test network. We made the shares, the dollars and the price. Where nobody else is present, our program plays that side.";
 
+export const LIMITS = {
+  text: "How lenders can still lose money",
+  href: "/security#limits",
+} as const;
+
 export const TABS = {
   borrow: { label: "Borrow", short: "Borrow" },
   lend: { label: "Lend", short: "Lend" },
@@ -202,7 +207,7 @@ export const loan = {
   collectCash: (parts: string) => `Collect ${parts}`,
   stranger: "A loan between other people",
   strangerText:
-    "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them. You pay and earn nothing.",
+    "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them. You earn nothing and pay only the network fee, in test XLM.",
   cancelledTitle: "Cancelled",
   cancelledText: (cash: string) => `The loan never opened. The ${cash} went back to the buyer.`,
 } as const;
@@ -369,11 +374,11 @@ export const lend = {
   depositNote:
     "Little of the pool is borrowed, so interest here is close to nothing. That is why this shows seven decimals. The pool rounds the last one down.",
   none: "You have not lent anything yet.",
-  why: "Why freezing a borrower's shares does not hurt you",
+  why: "What happens if a borrower's shares are frozen",
   whySteps: [
     "Each loan from this pool has cash locked behind it, more than the loan itself, before it opens.",
-    "If a borrower does not repay, that cash pays the pool. Nobody has to sell the shares.",
-    "So a freeze or a take-back hits the buyer who was paid for that risk, and the pool is paid.",
+    "If a borrower does not repay, that cash can pay the loan's debt. Nobody has to sell the shares.",
+    "So a freeze or a take-back hits the buyer, who was paid for that risk. The locked cash does not cover every way to lose money.",
   ],
   tooMuch: (have: string) => `You have ${have} test dollars.`,
   tooMuchOut: (have: string) => `You have lent ${have}.`,
@@ -404,7 +409,7 @@ export const back = {
   programButton: (amount: string) => `Lock ${amount} test dollars`,
   programPlain: "Lock test dollars",
   dueList: "Past due: anyone may close these",
-  dueNote: "Close a loan you have no part in. The locked cash pays the lenders. You pay nothing.",
+  dueNote: "Close a loan you have no part in. The locked cash pays the lenders. You pay only the network fee, in test XLM.",
   dueMore: (count: number) => `Show ${count} more`,
   another: "Back another loan",
   risk: "What a buyer risks",
@@ -434,7 +439,7 @@ export const issuer = {
   orders: [
     { name: "Freeze", text: "The shares stay where they are. Nobody can move them until you lift it." },
     { name: "Take back", text: "The shares leave the loan for good. The loan and its locked cash stay." },
-    { name: "Then", text: "The borrower can let the locked cash pay at once. Everyone else can once the loan is due. The lenders are paid either way." },
+    { name: "Then", text: "The borrower can let the locked cash pay at once. Everyone else can once the loan is due. That cash pays this loan's debt, frozen or taken back." },
   ],
 } as const;
 
@@ -484,7 +489,7 @@ export const done = {
   collectShares: "Your shares are back in your account.",
   close: "The locked cash paid.",
   closeKept: (loan: string) => `The locked cash paid. You keep the ${loan} test dollars.`,
-  closeOther: "You closed someone else's loan. The locked cash paid, and you paid nothing.",
+  closeOther: "You closed someone else's loan. The locked cash paid. You paid only the network fee.",
   freeze: "The shares are frozen.",
   unfreeze: "The freeze is lifted.",
   takeBack: "The fund took the shares.",

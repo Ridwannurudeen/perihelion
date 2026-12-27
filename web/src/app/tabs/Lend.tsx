@@ -101,6 +101,9 @@ export function Lend() {
             <li key={step}>{step}</li>
           ))}
         </ul>
+        <p>
+          <a href={text.LIMITS.href}>{text.LIMITS.text}</a>
+        </p>
       </section>
     </div>
   );

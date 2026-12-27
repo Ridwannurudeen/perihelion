@@ -49,7 +49,7 @@ export const routes = {
   "/app": [
     "Borrow",
     "Try a loan that survives a freeze",
-    "Borrow test dollars against test fund shares on Stellar testnet, freeze the shares, and watch the lenders get paid anyway. No wallet needed.",
+    "Borrow test dollars against test fund shares on Stellar testnet, freeze the shares, and watch the locked cash pay the lenders. No wallet needed.",
   ],
 } as const;
 
