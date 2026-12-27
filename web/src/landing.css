@@ -146,7 +146,38 @@ dt {
   margin-block: 0;
   font-size: 1rem;
 }
+.orrery {
+  position: relative;
+  width: 102%;
+}
+.orbit {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.orrery button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.orrery button:hover {
+  color: var(--accent);
+}
+:root[data-motion="off"] .orrery button {
+  display: none;
+}
 .intro ol.loan-steps {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 4px clamp(16px, 2vw, 26px);
   border: 1px solid var(--rule);
   border-radius: 16px;
@@ -154,16 +185,16 @@ dt {
   list-style: none;
 }
 .loan-steps li {
-  display: grid;
-  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: center;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 14px;
   margin: 0;
-  padding: 20px 0;
+  padding: 20px clamp(12px, 1.6vw, 22px);
 }
 .loan-steps li + li {
   margin: 0;
-  border-top: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
 }
 .intro .loan-steps p {
   margin: 0;
@@ -203,11 +234,18 @@ dt {
     opacity: 0;
   }
 }
-@media (max-width: 1000px) {
-  .loan-steps li {
+@media (max-width: 740px) {
+  .intro ol.loan-steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .loan-steps li {
+    flex-direction: column;
     gap: 10px;
-    padding-block: 14px;
+    padding: 14px 0;
+  }
+  .loan-steps li + li {
+    border-left: 0;
+    border-top: 1px solid var(--rule);
   }
 }
 @media (min-width: 901px) {
@@ -459,6 +497,25 @@ footer {
   footer .wordmark {
     width: 100%;
     margin-bottom: 14px;
+  }
+}
+.transit {
+  animation: approach var(--approach) var(--arrive);
+}
+@keyframes approach {
+  from {
+    transform: translate(-110px, 13px);
+  }
+  50% {
+    transform: translate(-30px, 5px);
+  }
+}
+.surface {
+  animation: drift var(--surface) var(--breathe) alternate infinite;
+}
+@keyframes drift {
+  to {
+    transform: translate(6px, 3px);
   }
 }
 .rail {
@@ -1171,8 +1228,9 @@ footer [aria-current] {
   .intro p.intro-where {
     margin-bottom: 16px;
   }
-  .loan-steps {
-    margin-top: 22px;
+  .orrery {
+    width: min(100%, 170px);
+    margin: 8px auto 12px;
   }
   .intro p.intro-detail {
     margin-top: 18px;

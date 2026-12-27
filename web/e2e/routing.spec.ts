@@ -233,10 +233,10 @@ test("public navigation reaches real routes, sections and deployment files", asy
   );
 });
 
-test("the first screen of a laptop shows the headline, the picture and both buttons", async ({ page }) => {
+test("the first screen of a laptop shows the headline, the orbit and both buttons", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  for (const part of [".intro h1", ".intro-why", ".intro-lede", ".intro-where", ".loan-steps", ".intro-actions"])
+  for (const part of [".intro h1", ".intro-why", ".intro-lede", ".intro-where", ".orrery", ".intro-actions"])
     await expect(page.locator(part)).toBeInViewport({ ratio: 1 });
   for (const note of await page.locator(".intro-note").all()) await expect(note).toBeInViewport({ ratio: 1 });
 });

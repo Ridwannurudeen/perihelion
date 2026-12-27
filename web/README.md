@@ -1002,8 +1002,8 @@ yet, and distinguishes current source behavior from the historical desk.
   auctions, stranger).
 - `src/lib/maps.test.ts` — Soroban map decoding normalised across the SDK's
   plain-object, pair-array and Map shapes.
-- `src/motion.test.ts`: reduced motion, explicit freeze and timing budgets.
-- `e2e/motion.spec.ts`: browser freeze hook, and the landing picture's one movement.
+- `src/motion.test.ts`: reduced motion, explicit freeze, timing budgets and orbit geometry.
+- `e2e/motion.spec.ts`: browser freeze hook, the orbit's pause and resume, and the payment's one movement.
 - `src/routes.test.tsx` — console aliases, public route isolation and inline markdown escaping.
 - `src/pages/Economics.test.tsx` — the experimental quoted-reserve terms, caveats and sample tests on the economics page.
 - `web/e2e/local.spec.ts`, `e2e/testnet.spec.ts`, `e2e/routing.spec.ts`,
