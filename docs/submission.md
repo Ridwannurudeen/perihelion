@@ -22,7 +22,7 @@ In the same app you can repay and get your shares back, [back a loan](https://pe
 
 These runs are on record on public testnet, on our own deployment of Blend v2. Our test account playing the issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and another of our test accounts [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The same test issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) ([every step](https://perihelion.gudman.xyz/app?loan=clawback)): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four later loans with a paid buyer lent 850 each. Other loans were [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195) and [liquidated](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d). In the liquidated one, 1.1254004 USDC of the debt fell on Blend's backstop, the pool's safety fund, and we repaid it.
 
-In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other keeps its shares in Blend, and its call also withdraws them; repaying alone works. But there the issuer must approve the pool, and a take-back can fall on another borrower. Our 380-test suite runs on mainnet's Blend pool, factory and backstop files.
+In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other keeps its shares in Blend, and its call also withdraws them; repaying alone works. Our 380-test suite runs on mainnet's Blend pool, factory and backstop files.
 
 ## Who would lock cash for this?
 
@@ -63,7 +63,7 @@ Locking a buyer's cash first is an old idea. We found no other project on any ch
 - [Standby (kunal-drall)](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled until the pause is lifted.
 - [Covenant](https://github.com/jemaa3/covenant) stops the issuer from freezing a pool it protects, and makes it repay the lender before it can take shares back. The issuer has to set up its pool or its Blend adapter, and no buyer's cash is locked ahead.
 
-The same search found no other Blend market with all three differences above. The price is capital: at least one USDC stays locked for every USDC borrowed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
+The same search found no other Blend market with all three differences above. The price is capital: at least one USDC stays locked for every USDC borrowed. In a [local test](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) that cash was a token that gains value while it waits, and the loan still closed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
 
 ## Limits
 

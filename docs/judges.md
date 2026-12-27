@@ -41,7 +41,7 @@ In the app one person can give every order. On 24 December separate test account
 ## Limits
 
 - Test assets, a mock price, our own copy of Blend v2 and our own accounts. No real issuer, buyer or lender has joined. No outside audit.
-- At least one USDC stays locked for every USDC borrowed. If the shares are [taken back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de), the buyer loses the cash used. If the cash does not cover the interest, whoever closes the loan adds it.
+- At least one USDC stays locked for every USDC borrowed. In a [local test](yield-cash.md) that cash was a token that gains value while it waits, and the loan still closed. If the shares are [taken back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de), the buyer loses the cash used. If the cash does not cover the interest, whoever closes the loan adds it.
 - Lenders can still lose money: a stranger who defaults on purpose can empty Blend's safety fund and stop new loans. Open covered loans still close. [Details](../SECURITY.md#operational-and-issuer-limits), [all limits](../README.md#limits).
 
 ## Check it yourself
