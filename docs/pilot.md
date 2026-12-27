@@ -2,7 +2,7 @@
 
 ## First customer
 
-Our first integration target is WisdomTree's WTGX, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. The larger need is shares that take days or weeks to redeem. No issuer has joined yet.
+We would integrate WisdomTree's WTGX first, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet. The need is larger for [funds that are slow to cash out](market.md#first-customer).
 
 This brief sets out that first pilot: the holder, the buyer's side of the deal, and what each issuer would have to accept. It is a proposal. It is not a term sheet, a quote or an endorsement, and no borrower, dealer or lender has joined either.
 

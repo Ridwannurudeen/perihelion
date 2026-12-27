@@ -31,7 +31,7 @@ import {
   type BorrowForm,
 } from "../view";
 
-/** Which share, which dollar and which pool the form below is about. */
+/** Which share, which dollar and which pool this tab is about. Above the form, or below a loan. */
 function MarketBox() {
   const { chain, snapshot } = useMarket();
   const { share, cash, pool } = chain.market;
@@ -187,13 +187,16 @@ export function Borrow() {
       ))}
       {stage.ask ? <AskCard ask={stage.ask} /> : null}
       {busyElsewhere && !more ? (
-        stage.last ? null : (
-          <p>
-            <button type="button" className="app-press app-press-link" onClick={() => setMore(true)}>
-              {text.BORROW_MORE}
-            </button>
-          </p>
-        )
+        <>
+          {stage.last ? null : (
+            <p>
+              <button type="button" className="app-press app-press-link" onClick={() => setMore(true)}>
+                {text.BORROW_MORE}
+              </button>
+            </p>
+          )}
+          <MarketBox />
+        </>
       ) : (
         <>
           <MarketBox />

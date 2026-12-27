@@ -55,7 +55,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.testNote(45)).toContain("45 seconds");
     expect(copy.DEFAULT_TERM_SECONDS).toBe(60);
-    expect(copy.COL_LEFT).toBe("Shares placed in Blend directly");
+    expect(copy.COL_LEFT).toBe("Buyer pays only on delivery");
     expect(copy.COL_RIGHT).toBe("Perihelion");
     expect(copy.FREEZE_BUTTON).toBe("Freeze the shares");
     expect(copy.TAKE_BACK_BUTTON).toBe("Take them back");
@@ -64,7 +64,7 @@ describe("sandbox page copy", () => {
     expect(copy.SEE_WHO_PAID_BUTTON).toBe("See who paid");
     expect(copy.RESULT_REFUSED).toBe("Refused");
     expect(copy.LEFT_REFUSED_LINE).toBe(
-      "The shares cannot move, so the buyer's cash was not spent. 800.00 is still owed.",
+      "The shares cannot move, and this buyer pays only when it gets them. Its cash was not spent. 800.00 is still owed.",
     );
     expect(copy.RESULT_CLOSED).toBe("Closed");
     expect(copy.RIGHT_CLOSED_LINE).toBe("The pool got 800.00 back.");
@@ -84,7 +84,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.USE_OWN_WALLET).toBe("Use my own testnet wallet");
     expect(copy.DIRECT_NOTE).toBe(
-      "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and the buyer's cash is paid only in exchange for the shares, in one step. That rule is ours, not Blend's: Blend would accept a repayment that leaves the shares where they are, but we did not give this loan's contract such a call. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
+      "On the left the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
     );
     expect(copy.CLOSE_NOW_LINE).toBe(
       "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.",
@@ -129,10 +129,10 @@ describe("sandbox page copy", () => {
       "The team still controls the test assets, the direct pool's settings and both pools' backstop deposits.",
     );
     expect(copy.TWO_LOANS_INTRO).toBe(
-      "Two loans on the same terms: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.",
+      "Two loans: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. On the left the buyer pays only when it gets the shares. On the right it pays first. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.",
     );
     expect(copy.LEFT_DIRECT_CLOSED_AFTER).toBe(
-      "The direct loan could close only after the freeze was lifted.",
+      "The direct loan closed after the freeze was lifted.",
     );
     expect(copy.LEFT_AFTER_FREEZE_TAG).toBe("Closed after the freeze was lifted");
     expect(copy.STARTED_TEXT).toContain(
@@ -140,7 +140,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.NOT_STARTED_LEFT).toContain("1,000 of buyer cash set aside");
     expect(copy.DIRECT_OPEN_LINE).toContain("The buyer's 1,000 cash is set aside too.");
-    expect(copy.FROZEN_LEFT_LINE).toBe("The shares cannot move, so this loan cannot close.");
+    expect(copy.FROZEN_LEFT_LINE).toBe("This buyer pays only when it gets the shares, and they cannot move. So this close is refused.");
     expect(copy.FROZEN_RIGHT_LINE).toBe("The shares cannot move, but this loan can still close.");
     expect(copy.KEYS_ON_PRESS_NOTE).toContain("saves them in this browser");
     expect(copy.LOCAL_NO_EXPLORER).toBe("Local network, no explorer links.");

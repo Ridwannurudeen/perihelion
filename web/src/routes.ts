@@ -35,7 +35,7 @@ export const tryPage = {
   "/try": [
     "Try it",
     "Try to stop a loan",
-    "Freeze the shares and see which loan still closes. Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.",
+    "Two loans, one whose buyer pays only on delivery and one whose buyer pays first. Freeze the shares and see which one closes. Test money only. You give the issuer's orders and our contract carries them out. It also plays the buyer and the lender.",
   ],
 } as const;
 

@@ -76,15 +76,15 @@ export const STARTED_TEXT =
   "In one transaction the buyer's 1,000 was locked first, then 800 was lent. The buyer was paid 0.16, the fee for one full day, although this test loan is much shorter.";
 
 export const TWO_LOANS_INTRO =
-  "Two loans on the same terms: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.";
+  "Two loans: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. On the left the buyer pays only when it gets the shares. On the right it pays first. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.";
 export const TWO_LOANS_TERMS =
-  "Two loans on the same terms: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. A loan closes when the lender gets its 800 back.";
+  "Two loans: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. On the left the buyer pays only when it gets the shares. On the right it pays first. A loan closes when the lender gets its 800 back.";
 
-export const COL_LEFT = "Shares placed in Blend directly";
+export const COL_LEFT = "Buyer pays only on delivery";
 export const COL_RIGHT = "Perihelion";
 
 export const DIRECT_NOTE =
-  "Both loans have the same 1,000 of buyer cash set aside. On the left the shares sit in Blend, and the buyer's cash is paid only in exchange for the shares, in one step. That rule is ours, not Blend's: Blend would accept a repayment that leaves the shares where they are, but we did not give this loan's contract such a call. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.";
+  "On the left the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.";
 
 export const BUYER_SIDES_NOTE =
   "The direct loan's buyer is our own desk contract and is paid no fee. The covered loan's buyer is paid 0.16.";
@@ -100,7 +100,7 @@ export const HOW_IT_WORKS_HREF = "/how-it-works";
 
 export const RESULT_REFUSED = "Refused";
 export const LEFT_REFUSED_LINE =
-  "The shares cannot move, so the buyer's cash was not spent. 800.00 is still owed.";
+  "The shares cannot move, and this buyer pays only when it gets them. Its cash was not spent. 800.00 is still owed.";
 export const LEFT_REFUSED_LIFTED_LINE =
   "The close was refused while the shares were frozen. The buyer's cash was not spent, and 800.00 is still owed.";
 export const REFUSAL_TX_LABEL = "Transaction that recorded the refusal";
@@ -118,7 +118,7 @@ export const LEFT_ALREADY_CLOSED =
 export const LEFT_ALREADY_CLOSED_TAG = "Closed before the freeze";
 export const LEFT_AFTER_FREEZE_TAG = "Closed after the freeze was lifted";
 export const LEFT_DIRECT_CLOSED_AFTER =
-  "The direct loan could close only after the freeze was lifted.";
+  "The direct loan closed after the freeze was lifted.";
 export const LEFT_DIRECT_CLOSED = "The direct loan closed and the pool got 800.00 back.";
 export const LEFT_STILL_OPEN = "This loan is still open.";
 
@@ -160,7 +160,7 @@ export const TAKEN_BACK_TITLE = "The shares are gone. Close the Perihelion loan.
 export const CLOSE_NOW_LINE =
   "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.";
 export const FROZEN_LEFT_LINE =
-  "The shares cannot move, so this loan cannot close.";
+  "This buyer pays only when it gets the shares, and they cannot move. So this close is refused.";
 export const FROZEN_RIGHT_LINE =
   "The shares cannot move, but this loan can still close.";
 export const COVERED_OPEN_LINE =

@@ -223,7 +223,7 @@ test("lifting the freeze gives true costs, no dead button, and a way to close th
   chain.skip(5);
   await press(page, "Try to close the direct loan");
   await expect(left(page).locator(".loan-result")).toHaveText("Closed");
-  await expect(left(page)).toContainText("The direct loan could close only after the freeze was lifted.");
+  await expect(left(page)).toContainText("The direct loan closed after the freeze was lifted.");
   await expect(page.getByText("The network no longer keeps the events")).toHaveCount(0);
 });
 

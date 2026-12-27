@@ -77,7 +77,7 @@ What the demo does not show:
 
 ### The judge sandbox
 
-[`/try`](https://perihelion.gudman.xyz/try) sets a covered loan beside an ordinary one with the same cash locked. A visitor starts both, freezes the shares or takes them back, then tries to close both. The ordinary loan's refusal is checked without sending it; once the loan is due, the visitor can record it on chain. This is a market of its own, set up by `scripts/sandbox/deploy.sh`, which writes `market.testnet.json`. Without that file there is no `/try`. The older borrow page at `/app?view=borrow` uses the same market, and the loan console is at `/app?view=console`.
+[`/try`](https://perihelion.gudman.xyz/try) sets a covered loan beside a comparison loan with the same cash locked, whose buyer pays only in exchange for the shares. That rule is ours, not Blend's. A visitor starts both, freezes the shares and tries to close both. A take-back runs on the covered loan only. The comparison loan's refusal is checked without sending it; once the loan is due, the visitor can record it on chain. This is a market of its own, set up by `scripts/sandbox/deploy.sh`, which writes `market.testnet.json`. Without that file there is no `/try`. The older borrow page at `/app?view=borrow` uses the same market, and the loan console is at `/app?view=console`.
 
 | Contract | Path | Role |
 |---|---|---|

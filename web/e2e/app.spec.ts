@@ -102,7 +102,16 @@ test("the borrow page names its shares, its dollars and its pool, with a link to
   await expect(market.getByRole("link", { name: /^Lending pool/ })).toHaveAttribute("href", /\/testnet\/contract\/C[A-Z2-7]{55}$/);
   await expectTidy(page, "the open market box");
   await press(page, /^Borrow 800/);
-  await expect(market).toHaveCount(0);
+  for (const step of ["Freeze the shares", "Let the locked cash pay", "Borrow again"]) {
+    await expect(market).toHaveCount(1);
+    const below = await page.evaluate(() => {
+      const [loan, box] = [".app-loan", ".app-market"].map((name) => document.querySelector(name)!);
+      return Boolean(loan!.compareDocumentPosition(box!) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(below, step).toBe(true);
+    await press(page, step);
+  }
+  await expect(market).toHaveCount(1);
 });
 
 test("a freeze turns the loan cold, and the locked cash pays the lenders", async ({ page }) => {
@@ -115,6 +124,8 @@ test("a freeze turns the loan cold, and the locked cash pays the lenders", async
   await expect(notice(page)).toContainText("You keep the 800.00 test dollars");
   await reloaded(page, "The lenders were paid in full");
   await expect(loan(page)).toContainText("Paid in full");
+  await expect(loan(page).getByRole("link", { name: /^froze a loan's shares/ })).toHaveAttribute("href", /\/tx\/326831b4[0-9a-f]{56}$/);
+  await expect(loan(page).getByRole("link", { name: /^closed it once it was due/ })).toHaveAttribute("href", /\/tx\/b96b3c7e[0-9a-f]{56}$/);
   await tab(page, "My positions");
   await expect(main(page)).toContainText("Froze the shares");
   await main(page).getByRole("button", { name: "Details" }).click();

@@ -4,7 +4,7 @@ import type { FailureKind } from "./chain-types";
 
 export const HEADING = "Try a loan that survives a freeze";
 export const LEAD =
-  "A fund can freeze its shares, and an ordinary loan against them is then stuck. Here a buyer locks cash before each loan opens, so the lenders are still paid.";
+  "A fund can freeze its shares. If the borrower then does not pay, a lender has nothing it can sell. Here a buyer locks cash before each loan opens, so the lenders can still be paid.";
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";
@@ -330,7 +330,15 @@ export const end = {
   lost: (net: string) => `Lost ${net} test dollars`,
   lostText: (paid: string, fee: string, rest: string) =>
     `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee does not cover that risk.`,
-  compare: "See the same freeze stop an ordinary loan",
+  compare: "Compare with a buyer that pays only when it gets the shares",
+  recorded: {
+    before: "In this test one person can act as both borrower and issuer. On 24 December 2026 separate accounts of ours did it: one ",
+    froze: "froze a loan's shares",
+    between: ", another ",
+    closed: "closed it once it was due",
+    frozeTx: "326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50",
+    closedTx: "b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c",
+  },
 } as const;
 
 /* ------------------------------------------------------------------- lend */

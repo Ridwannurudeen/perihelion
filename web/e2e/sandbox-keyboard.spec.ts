@@ -30,7 +30,7 @@ test("one run works with the keyboard alone and says each step", async ({ page }
   await expect(page.getByRole("button", { name: "Close both loans" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(said(page)).toHaveText(
-    "Shares placed in Blend directly: Refused. Perihelion: Closed.",
+    "Buyer pays only on delivery: Refused. Perihelion: Closed.",
   );
   // The same button now starts over, so the keyboard waits at the result.
   await expect(page.getByRole("region", { name: "Two equal loans" })).toBeFocused();

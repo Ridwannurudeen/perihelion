@@ -515,9 +515,19 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
         <div className="app-loan-past">
           <LoanSteps entries={entriesOf(history ?? null, loan)} />
           {touched && card.end ? (
-            <p>
-              <a href="/try">{text.end.compare}</a>
-            </p>
+            <>
+              {loan.shareState === "frozen" ? (
+                <p className="app-small">
+                  {text.end.recorded.before}
+                  <OutLink href={txUrl(text.end.recorded.frozeTx)}>{text.end.recorded.froze}</OutLink>
+                  {text.end.recorded.between}
+                  <OutLink href={txUrl(text.end.recorded.closedTx)}>{text.end.recorded.closed}</OutLink>.
+                </p>
+              ) : null}
+              <p>
+                <a href="/try">{text.end.compare}</a>
+              </p>
+            </>
           ) : null}
         </div>
       </div>

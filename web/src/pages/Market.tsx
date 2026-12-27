@@ -146,7 +146,7 @@ export default function Market({
             simply lend.
           </li>
           <li>
-            <strong>Who would use it first.</strong> A company that holds
+            <strong>Who would borrow against WTGX.</strong> A company that holds
             WisdomTree&apos;s WTGX and needs USDC after the fund&apos;s cut-off,
             3:30 p.m. in New York, when the fund&apos;s dealer has paused
             trading, the position is too large for it, or the company does not
@@ -168,6 +168,26 @@ export default function Market({
       <section id="holders">
         <h2>Who could borrow first?</h2>
         <p>
+          <strong>
+            We expect the need to be largest where shares are slow to cash out.
+          </strong>{" "}
+          We found two private credit funds launched for Stellar. VALTS, from
+          October 2026,{" "}
+          <a href="https://www.businesswire.com/news/home/20261015059060/en/">
+            expects to let investors cash out once a quarter, within limits
+          </a>
+          . We did not find its token on the public ledger, so we have not
+          checked that our contracts fit it. WisdomTree&apos;s CRDT offers
+          daily liquidity and{" "}
+          <a href="https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of">
+            pays redemptions two days later
+          </a>
+          , so the wait is short. Its token has the freeze and take-back controls our contracts are
+          built for, but only about 36,000 shares are on Stellar. A buyer of
+          slow shares would have to hold them, so it would want a larger discount
+          than in our example.
+        </p>
+        <p>
           On 22 December 2026 we scanned the holders of two tokenized funds on
           Stellar. On 592 of the 594 approved accounts that hold
           WisdomTree&apos;s WTGX, the account&apos;s own key can approve a loan
@@ -176,12 +196,11 @@ export default function Market({
           must still approve each loan&apos;s escrow.
         </p>
         <p>
-          Our first integration target is WisdomTree&apos;s WTGX, because its
-          rules match what we built and most funded accounts can sign for
-          themselves. It can be sold or redeemed quickly, so the need there is
-          narrow: an empty dealer inventory, a large position, or a holder who
-          does not want to sell. The larger need is shares that take days or
-          weeks to redeem. No issuer has joined yet.
+          We would integrate WisdomTree&apos;s WTGX first, because its rules
+          match what we built and most funded accounts can sign for themselves.
+          It can be sold or redeemed quickly, so the need there is narrow: an
+          empty dealer inventory, a large position, or a holder who does not
+          want to sell. No issuer has joined yet.
         </p>
         <p>
           WisdomTree&apos;s own{" "}
@@ -274,7 +293,9 @@ export default function Market({
       <section id="gap">
         <h2>How much reaches Blend?</h2>
         <p>
-          Real-world assets on Stellar passed $6 billion on 17 December 2026. The
+          By the Stellar foundation&apos;s count, real-world assets on Stellar
+          passed $6 billion on 17 December 2026. Other sources count differently,
+          so their totals do not match. The
           Stellar Development Foundation names{" "}
           <a href="https://stellar.org/blog/foundation-news/stellar-2026-year-in-review">
             a tokenized fund share posted as collateral

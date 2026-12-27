@@ -152,7 +152,7 @@ describe("market comparison and first customer copy", () => {
 
   it("uses the same first customer words on the market and paid-buyer pages", () => {
     const firstCustomer =
-      "Our first integration target is WisdomTree&#x27;s WTGX, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. The larger need is shares that take days or weeks to redeem. No issuer has joined yet.";
+      "We would integrate WisdomTree&#x27;s WTGX first, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet.";
     expect(renderToStaticMarkup(createElement(Market))).toContain(firstCustomer);
   });
 });

@@ -1,0 +1,159 @@
+{
+  "title": "Horizon holder scan for classic Stellar assets",
+  "asOf": "2026-12-27T02:15:47Z",
+  "source": "https://horizon.stellar.org",
+  "userAgent": "http-client/1.0",
+  "method": [
+    "GET /accounts/{issuer} for issuer home_domain and flags.",
+    "GET /assets?asset_code=CODE&asset_issuer=ISSUER for Horizon's own asset statistics.",
+    "GET /accounts?asset=CODE:ISSUER with order=asc and limit=page_limit, following Horizon next links until exhausted.",
+    "Balances are summed from the trustline entries returned for each account; issuer balance is not added. Funded means a positive trustline balance; authorized, authorized-to-maintain-liabilities and unauthorized are counted separately.",
+    "A funded holder counts as able to sign alone when its own master key (the account_id signer) has positive weight at least the account med_threshold. Thresholds of zero still require a positive-weight signature.",
+    "External signers are signer keys on a holder account other than that account's own master key. Shared lists keep keys present on at least five accounts.",
+    "Read-only GET requests with a descriptive User-Agent; no POST, no key and no wallet."
+  ],
+  "assets": [
+    {
+      "assetCode": "CRDT",
+      "issuer": "GBWMQUGPPLSC62YPGD5CEHATOQRQMNLNAV2TMEXJ4ZYOTY4TJD6J2P45",
+      "issuerHomeDomain": "stellar.wisdomtree.com",
+      "issuerFlags": {
+        "authRequired": true,
+        "authRevocable": true,
+        "clawback": true
+      },
+      "horizonAssetStats": {
+        "_links": {
+          "toml": {
+            "href": "https://stellar.wisdomtree.com/.well-known/stellar.toml"
+          }
+        },
+        "asset_type": "credit_alphanum4",
+        "asset_code": "CRDT",
+        "asset_issuer": "GBWMQUGPPLSC62YPGD5CEHATOQRQMNLNAV2TMEXJ4ZYOTY4TJD6J2P45",
+        "paging_token": "CRDT_GBWMQUGPPLSC62YPGD5CEHATOQRQMNLNAV2TMEXJ4ZYOTY4TJD6J2P45_credit_alphanum4",
+        "num_claimable_balances": 0,
+        "num_liquidity_pools": 0,
+        "num_contracts": 0,
+        "accounts": {
+          "authorized": 253,
+          "authorized_to_maintain_liabilities": 0,
+          "unauthorized": 2040
+        },
+        "claimable_balances_amount": "0.0000000",
+        "liquidity_pools_amount": "0.0000000",
+        "contracts_amount": "0.0000000",
+        "balances": {
+          "authorized": "36271.1733636",
+          "authorized_to_maintain_liabilities": "0.0000000",
+          "unauthorized": "0.0000000"
+        },
+        "flags": {
+          "auth_required": true,
+          "auth_revocable": true,
+          "auth_immutable": false,
+          "auth_clawback_enabled": true
+        }
+      },
+      "accountsWithTrustline": 2293,
+      "authorizedAccounts": 253,
+      "authorizedToMaintainLiabilitiesAccounts": 0,
+      "unauthorizedAccounts": 2040,
+      "fundedAccounts": 49,
+      "fundedAuthorizedAccounts": 49,
+      "fundedAuthorizedToMaintainLiabilitiesAccounts": 0,
+      "fundedUnauthorizedAccounts": 0,
+      "sumOfTrustlineBalances": "36271.1733636",
+      "largestHolderBalance": "26780.0222829",
+      "signing": {
+        "thresholdsDistribution": [
+          {
+            "low": 0,
+            "med": 0,
+            "high": 0,
+            "accounts": 2070
+          },
+          {
+            "low": 2,
+            "med": 2,
+            "high": 4,
+            "accounts": 220
+          },
+          {
+            "low": 25,
+            "med": 50,
+            "high": 150,
+            "accounts": 2
+          },
+          {
+            "low": 1,
+            "med": 2,
+            "high": 3,
+            "accounts": 1
+          }
+        ],
+        "masterKeyWeightDistribution": [
+          {
+            "weight": 1,
+            "accounts": 2070
+          },
+          {
+            "weight": 2,
+            "accounts": 220
+          },
+          {
+            "weight": 0,
+            "accounts": 1
+          },
+          {
+            "weight": 50,
+            "accounts": 1
+          },
+          {
+            "weight": 255,
+            "accounts": 1
+          }
+        ],
+        "ownMasterKeyCanSignAloneAllAccounts": 2292,
+        "ownMasterKeyCanSignAloneFundedAccounts": 48,
+        "ownMasterKeyCanSignAloneFundedAuthorizedAccounts": 48,
+        "masterKeyWeightZeroAllAccounts": 1,
+        "masterKeyWeightZeroFundedAccounts": 1,
+        "masterKeyWeightZeroFundedAuthorizedAccounts": 1,
+        "anySingleSignerMeetsMedThresholdFundedAccounts": 48,
+        "sharedExternalSignersAllAccounts": [
+          {
+            "signer": "GD5LAYTXJL3ELRSKF3SHK3VKFVB7HLLP4PAJ7E3H3EETCLPIR55FMWM3",
+            "accounts": 220,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDDGOX22UXUKRBP26ZFHUYM35543Z5EXKIFSOX6OMT5JJEWMENPEPTYX",
+            "accounts": 220,
+            "weights": [
+              1
+            ]
+          }
+        ],
+        "sharedExternalSignersFundedAccounts": [
+          {
+            "signer": "GD5LAYTXJL3ELRSKF3SHK3VKFVB7HLLP4PAJ7E3H3EETCLPIR55FMWM3",
+            "accounts": 31,
+            "weights": [
+              1
+            ]
+          },
+          {
+            "signer": "GDDGOX22UXUKRBP26ZFHUYM35543Z5EXKIFSOX6OMT5JJEWMENPEPTYX",
+            "accounts": 31,
+            "weights": [
+              1
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
