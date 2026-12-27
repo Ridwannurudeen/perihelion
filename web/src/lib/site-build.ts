@@ -4,6 +4,7 @@
  */
 
 import { parseDeploymentText, type Deployment } from "./deployment";
+import { parseEarnLoans } from "./earn-loans";
 import { parseEvidence } from "./evidence";
 import { CLOCK_SKEW_MS, parseLoanEvidence } from "./loan-evidence";
 import { parseTitleHistory } from "./title";
@@ -136,6 +137,31 @@ export function parseEvidenceForBuild(
         "deployments/evidence.json records no covered loan. Fix or remove it before a release build.",
       );
     }
+  }
+  return parsed;
+}
+
+/**
+ * A local record stays out of a local build and stops a release build. Any
+ * other problem stops both, so a wrong file never ships as "no record".
+ */
+export function parseEarnLoansForBuild(raw: string | null, release: boolean): unknown {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `deployments/earn-loans.json is not valid JSON: ${message}. Fix or remove it before building.`,
+    );
+  }
+  if (!release && (parsed as { network?: unknown } | null)?.network === "local") return null;
+  const { error } = parseEarnLoans(parsed);
+  if (error !== null || parsed === null) {
+    throw new Error(
+      `deployments/earn-loans.json cannot be shown: ${error ?? "it is empty"}. Fix or remove it before building.`,
+    );
   }
   return parsed;
 }

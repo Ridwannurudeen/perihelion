@@ -790,7 +790,7 @@ footer [aria-current] {
 .reader td code {
   font-size: 0.87em;
 }
-.reader :is(#paid-loan, #liquidation) :is(td, th:not(:first-child)) {
+.reader :is(#paid-loan, #liquidation, #earning-cash) :is(td, th:not(:first-child)) {
   text-align: right;
 }
 .reader pre {

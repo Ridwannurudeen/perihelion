@@ -451,6 +451,21 @@ test("reads runs-plain records of testnet and not of a local network", async () 
   assert.equal(await missing("local-run-1"), 1);
 });
 
+test("accepts the earning loans' testnet record as evidence, not a local one", async () => {
+  const hash = "f".repeat(64);
+  const missing = async (network) =>
+    (
+      await checkDocs({
+        files: {
+          "README.md": `${readDoc("README.md")}\nTransaction \`${hash}\` ran on public testnet.`,
+          "deployments/earn-loans.json": JSON.stringify({ network, loans: { A: { hash } } }),
+        },
+      })
+    ).failures.some((line) => line.includes(hash));
+  assert.equal(await missing("testnet"), false);
+  assert.equal(await missing("local"), true);
+});
+
 test("accepts a public buyer-funded record as evidence, not a local one", async () => {
   const publicHash = "d".repeat(64);
   const localHash = "e".repeat(64);

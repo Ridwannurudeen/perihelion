@@ -159,6 +159,9 @@ export function Back() {
                   </div>
                 ))}
             </dl>
+            <p className="app-small">
+              {text.back.waits} <a href="/economics#earning-cash">{text.back.waitsLink}</a>
+            </p>
           </section>
         </div>
       </div>

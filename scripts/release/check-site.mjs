@@ -121,6 +121,7 @@ const DEPLOYMENT_RECORD_PATHS = [
   "/deployments/title-history.json",
   "/deployments/evidence.json",
   "/deployments/loan-evidence.json",
+  "/deployments/earn-loans.json",
   "/deployments/sandbox.json",
   "/deployments/open.json",
 ];
@@ -562,14 +563,14 @@ export async function checkSite(baseUrl, options = {}) {
     }
   }
   // Phase 4b: when a built dist directory is supplied, the public page,
-  // deployment file, loan evidence and practice markets must be byte for byte the
+  // deployment file, loan evidence, earning loans and practice markets must be byte for byte the
   // build's files.
   if (options.distDir) {
     const expectedFiles = [
       { urlPath: "/", file: "index.html" },
       { urlPath: "/deployments/testnet.json", file: "deployments/testnet.json" },
     ];
-    for (const file of ["deployments/loan-evidence.json", "deployments/sandbox.json", "deployments/open.json"]) {
+    for (const file of ["deployments/loan-evidence.json", "deployments/earn-loans.json", "deployments/sandbox.json", "deployments/open.json"]) {
       if (existsSync(path.join(options.distDir, file))) {
         expectedFiles.push({ urlPath: `/${file}`, file });
       }

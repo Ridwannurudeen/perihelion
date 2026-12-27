@@ -109,8 +109,8 @@ The web server must:
   files (Cloudflare Pages consumes them; on nginx deny them explicitly, for
   example `location = /_redirects { return 404; }`);
 - serve `/deployments/testnet.json`, `/deployments/title-history.json`,
-  `/deployments/loan-evidence.json` when built and the `/share/*` images as
-  static files. A `MARKET=fresh` build copies `deployments/fresh.json` to the
+  `/deployments/loan-evidence.json` and `/deployments/earn-loans.json` when
+  built and the `/share/*` images as static files. A `MARKET=fresh` build copies `deployments/fresh.json` to the
   `/deployments/testnet.json` path, and the app labels it `fresh.json`. `/app?loan=<ending>` shows the four-ending loan evidence and
   uses `share/evidence.png`; the optional `web/src/feed/side-by-side.json`
   price comparison panel and `quoteLoans` paid-buyer table stay hidden until
@@ -183,8 +183,8 @@ nginx container. The coordinator checklist is in `scripts/release/README.md`.
 ### Rebuild after changing deployment files
 
 Always rebuild the site after changing `deployments/testnet.json`,
-`deployments/fresh.json`, `deployments/evidence.json` or
-`deployments/title-history.json`. The console at `/app?view=console` and
+`deployments/fresh.json`, `deployments/evidence.json`,
+`deployments/earn-loans.json` or `deployments/title-history.json`. The console at `/app?view=console` and
 `/docs` read the deployment JSON at run time, but the live proof transactions,
 the home page evidence state and the embedded title history are fixed at build
 time. Replacing only the JSON on the server leaves the proof and home page on
@@ -374,6 +374,18 @@ likely to write:
 - optional `generation` (or `deploymentGeneration`/`deploymentId`) scopes local
   receipts, signer slots and title history to a fresh local deployment; when
   absent the local generation falls back to the GATED contract and issuer.
+
+### Loans with cash that gains value (`deployments/earn-loans.json`)
+
+`/economics#earning-cash` reads this file at build time (`__EARN_LOANS__`), and
+the build copies it to `/deployments/earn-loans.json`. The earning market's
+script `scripts/open/write_earn_loans.py` writes it; never edit it by hand.
+Until it exists the section is one sentence about the local test. With Loan A
+alone the section shows that loan and says the other is still open.
+`src/lib/earn-loans.ts` checks the network, addresses, hashes, the order of the
+steps, the 4% a year price rule and that the amounts add up. A wrong file stops
+every build. A local network's file stops a release build and is left out of
+any other.
 
 ### Two-loan evidence file (`deployments/evidence.json`)
 

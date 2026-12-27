@@ -23,6 +23,7 @@ import {
   deploymentFileOverride,
   localDeploymentForBuild,
   marketFileForBuild,
+  parseEarnLoansForBuild,
   parseEvidenceForBuild,
   parseLoanEvidenceForBuild,
   parseReleaseBuildFlag,
@@ -64,6 +65,7 @@ const DEPLOYMENT_ROUTES: Record<string, string> = {
     new URL("../deployments/evidence.json", import.meta.url),
   ),
   "/deployments/loan-evidence.json": LOAN_EVIDENCE_PATH,
+  "/deployments/earn-loans.json": deploymentPath("earn-loans.json"),
   "/deployments/title-history.json": fileURLToPath(
     new URL("../deployments/title-history.json", import.meta.url),
   ),
@@ -391,6 +393,10 @@ export default defineConfig(async ({ command }) => {
   const loanEvidence = readLoanEvidence(release, testnetDeployment);
   if (release) requireEvidenceOnMarket(evidence, loanEvidence, deploymentText);
   const titleHistory = readTitleHistory(release, testnetDeployment);
+  const earnLoans = parseEarnLoansForBuild(
+    readDeployment("/deployments/earn-loans.json")?.toString() ?? null,
+    release,
+  );
   const buildInfo = release
     ? {
         commit: currentGitCommit(),
@@ -427,6 +433,7 @@ export default defineConfig(async ({ command }) => {
     ),
     __EVIDENCE__: JSON.stringify(evidence),
     __LOAN_EVIDENCE__: JSON.stringify(loanEvidence),
+    __EARN_LOANS__: JSON.stringify(earnLoans),
     __RUN_LOANS__: JSON.stringify(readRunLoans(testnetDeployment)),
     __TITLE_HISTORY__: JSON.stringify(titleHistory),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
@@ -442,7 +449,10 @@ export default defineConfig(async ({ command }) => {
   plugins: [
     ...(appMarketNetwork(process.env.APP_MARKET, publicBuild) === "local" ? [localAppMarketPlugin()] : []),
     react(),
-    deploymentFilePlugin(titleHistory === null ? ["/deployments/title-history.json"] : []),
+    deploymentFilePlugin([
+      ...(titleHistory === null ? ["/deployments/title-history.json"] : []),
+      ...(earnLoans === null ? ["/deployments/earn-loans.json"] : []),
+    ]),
     siteMeta({
       command,
       release,

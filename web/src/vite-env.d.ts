@@ -2,6 +2,7 @@
 
 declare const __EVIDENCE__: unknown;
 declare const __LOAN_EVIDENCE__: unknown;
+declare const __EARN_LOANS__: unknown;
 declare const __RUN_LOANS__: import("./lib/run-loans").RunLoans;
 declare const __TITLE_HISTORY__: unknown;
 declare const __SITE_REPO_URL__: string;

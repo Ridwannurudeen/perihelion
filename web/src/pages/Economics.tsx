@@ -1,3 +1,4 @@
+import { EarningCash } from "../components/EarningCash";
 import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import { exampleFee, PAID_EXAMPLE } from "../lib/paid-example";
 import { practiceAppHere } from "../lib/practice-app";
@@ -18,9 +19,11 @@ const outcomes = [
 
 export default function Economics({
   loanEvidence = embeddedLoanEvidence(),
+  earnLoans,
   app = practiceAppHere,
 }: {
   loanEvidence?: unknown;
+  earnLoans?: unknown;
   app?: boolean;
 }) {
   const { evidence } = parseLoanEvidence(loanEvidence);
@@ -140,7 +143,8 @@ export default function Economics({
               <th scope="row">Buyer reserve</th>
               <td>
                 Stays idle in the loan&apos;s own escrow and earns nothing. Each
-                loan needs its own reserve at least as large as the principal.
+                loan needs its own reserve at least as large as the principal.{" "}
+                <a href="#earning-cash">Can it earn while it waits?</a>
               </td>
             </tr>
             <tr>
@@ -193,6 +197,7 @@ export default function Economics({
           covered-loan contracts charge no fee and pay the buyer no yield.
         </p>
       </section>
+      <EarningCash record={earnLoans} />
       <section id="liquidation">
         <h2>After a partial liquidation</h2>
         <details className="fold">

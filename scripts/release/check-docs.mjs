@@ -322,6 +322,7 @@ export function buildEvidenceMap(repoRoot, reader, options = {}) {
     if (text !== null) addAllFromText(text, "testnet");
   }
   addJsonContracts("deployments/fresh.json", "testnet");
+  addJsonContracts("deployments/earn-loans.json", "testnet");
   const addRunEvidence = (rel) => {
     if (rel.endsWith(".json")) {
       addJsonContracts(rel, "testnet");
