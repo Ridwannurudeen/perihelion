@@ -57,6 +57,21 @@ export const rightNow = (open: number, asks: number) => {
 
 export const BORROW_TITLE = "Borrow test dollars";
 export const BORROW_INTRO = "Put up fund shares, get dollars, get the shares back when you repay.";
+export const marketBox = {
+  badge: "Testnet",
+  more: "About this market",
+  text: (share: string, cash: string) =>
+    `You put up ${share}, our test fund share, and borrow ${cash}, our test dollar.`,
+  price: "One share",
+  priceValue: "1.00 test dollars",
+  most: "Borrow at most",
+  mostValue: "80% of the price",
+  pool: "Dollars in the pool",
+  used: "Borrowed now",
+  unread: "Not read yet",
+  one: "This is the one market here. We would give each real fund a market of its own.",
+  poolLink: "Lending pool",
+} as const;
 export const YOU_BORROW = "You borrow";
 export const YOU_PUT_UP = "You put up";
 export const DOLLARS = "test dollars";

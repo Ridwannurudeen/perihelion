@@ -61,7 +61,7 @@ interface FakeLoan {
   backerShares: bigint;
 }
 
-export type FakeMethod = Exclude<keyof AppChain, "kind" | "forget" | "blank">;
+export type FakeMethod = Exclude<keyof AppChain, "kind" | "market" | "forget" | "blank">;
 
 export interface FakeState {
   /** Seconds this market's clock runs ahead of the real one. */
@@ -380,6 +380,11 @@ export function createFakeChain(
   return {
     get kind() {
       return session.get()?.kind ?? null;
+    },
+    market: {
+      share: { code: "TESTSHARE", issuer: randomKey("G") },
+      cash: { code: "TESTUSD", issuer: randomKey("G") },
+      pool: randomKey("C"),
     },
 
     async startTestAccount(onStep) {

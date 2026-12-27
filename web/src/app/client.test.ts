@@ -46,6 +46,14 @@ const wallet = (overrides: Partial<WalletPort> = {}): WalletPort => ({
 });
 
 describe("the app's chain", () => {
+  it("names the shares, the dollars and the pool of the market it trades on", () => {
+    expect(setup().open().market).toEqual({
+      share: market.assets.share,
+      cash: market.assets.cash,
+      pool: market.contracts.pool,
+    });
+  });
+
   it("does nothing without an account", async () => {
     const { open, network } = setup();
     const chain = open();

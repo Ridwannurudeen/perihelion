@@ -149,6 +149,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     get kind() {
       return signer?.kind ?? null;
     },
+    market: { ...market.assets, pool: contracts.pool },
 
     async startTestAccount(onStep) {
       try {

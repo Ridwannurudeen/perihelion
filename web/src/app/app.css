@@ -455,6 +455,43 @@ body:has(.app) .mast {
   background: var(--app-card);
 }
 
+.app-market {
+  gap: 10px;
+  max-width: none;
+  padding-block: 16px 8px;
+}
+
+.app-market > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.app-market .app-rows {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 10px 20px;
+}
+
+.app-market .app-rows > div {
+  display: grid;
+  align-content: start;
+  justify-content: start;
+}
+
+.app-market .app-rows dd {
+  text-align: left;
+}
+
+.app-market > header h2 {
+  font-size: 1.15rem;
+}
+
+.app-market details > p {
+  margin-bottom: 8px;
+}
+
 .app-card h2,
 .app-side h2,
 .app-list h2,

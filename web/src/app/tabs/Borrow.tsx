@@ -1,8 +1,21 @@
 import { useState } from "react";
+import { formatUnits } from "../../lib/format";
 import type { Ask, Loan } from "../chain-types";
 import * as text from "../copy";
 import { askLink, useMarket } from "../market";
-import { AmountField, Choice, CopyButton, FormPress, LoanView, Press, Rows } from "../parts";
+import {
+  accountUrl,
+  AmountField,
+  assetUrl,
+  Badge,
+  Choice,
+  CopyButton,
+  FormPress,
+  LoanView,
+  OutLink,
+  Press,
+  Rows,
+} from "../parts";
 import {
   againTerms,
   askIsBack,
@@ -11,11 +24,53 @@ import {
   clockTime,
   dollars,
   money,
+  poolUse,
   shareCount,
   termLabel,
   typed,
   type BorrowForm,
 } from "../view";
+
+/** Which share, which dollar and which pool the form below is about. */
+function MarketBox() {
+  const { chain, snapshot } = useMarket();
+  const { share, cash, pool } = chain.market;
+  const { supplied } = snapshot.pool;
+  const read = supplied > 0n;
+  return (
+    <section className="app-card app-market" aria-labelledby="market">
+      <header>
+        <h2 id="market">
+          {share.code} / {cash.code}
+        </h2>
+        <Badge label={text.marketBox.badge} tone="plain" />
+      </header>
+      <Rows
+        rows={[
+          { label: text.marketBox.price, value: text.marketBox.priceValue },
+          { label: text.marketBox.most, value: text.marketBox.mostValue },
+          {
+            label: text.marketBox.pool,
+            value: read
+              ? formatUnits(supplied, { minFractionDigits: 0, maxFractionDigits: 0 })
+              : text.marketBox.unread,
+          },
+          { label: text.marketBox.used, value: read ? poolUse(snapshot.pool) : text.marketBox.unread },
+        ]}
+      />
+      <details>
+        <summary>{text.marketBox.more}</summary>
+        <p>{text.marketBox.text(share.code, cash.code)}</p>
+        <p>{text.marketBox.one}</p>
+        <div className="app-links">
+          <OutLink href={assetUrl(share)}>{share.code}</OutLink>
+          <OutLink href={assetUrl(cash)}>{cash.code}</OutLink>
+          <OutLink href={accountUrl(pool)}>{text.marketBox.poolLink}</OutLink>
+        </div>
+      </details>
+    </section>
+  );
+}
 
 function HowItEnds({ form }: { form: BorrowForm }) {
   const loan = dollars(form.loan ?? 0n);
@@ -139,95 +194,98 @@ export function Borrow() {
           </p>
         )
       ) : (
-        <div className="app-pair">
-          <form className="app-card" aria-label={text.BORROW_TITLE} onSubmit={(event) => event.preventDefault()}>
-            <AmountField
-              id="borrow-loan"
-              label={text.YOU_BORROW}
-              unit={text.DOLLARS}
-              value={input.loan}
-              onChange={(loan) => change({ loan })}
-              hint={text.borrowLimit(dollars(form.maxLoan))}
-              max={typed(form.maxLoan)}
-              problem={problemOn("loan")}
-            />
-            <AmountField
-              id="borrow-shares"
-              label={text.YOU_PUT_UP}
-              unit={text.SHARES}
-              value={form.sharesText}
-              onChange={(shares) => change({ shares })}
-              hint={input.shares === null ? text.sharesAuto : text.sharesHave(shareCount(form.maxShares))}
-              max={typed(form.maxShares)}
-              problem={problemOn("shares")}
-            />
-            <Choice
-              label={text.FOR_HOW_LONG}
-              options={text.TERMS.map(({ seconds, label }) => ({ value: seconds, label }))}
-              value={input.term}
-              onChange={(term) => change({ term })}
-            />
-            <Choice
-              label={text.WHO_LOCKS}
-              options={[
-                { value: "program", label: text.PROGRAM_NOW },
-                { value: "person", label: text.PERSON_LATER },
-              ]}
-              value={input.person ? "person" : "program"}
-              onChange={(who) => change({ person: who === "person" })}
-            />
-            {input.person ? (
-              <>
-                <p className="app-small">{text.PERSON_NOTE}</p>
-                <AmountField
-                  id="borrow-fee"
-                  label={text.FEE_OFFER}
-                  unit={text.DOLLARS}
-                  value={form.feeText}
-                  onChange={(fee) => change({ fee })}
-                  hint={text.termRows.fee}
-                  problem={problemOn("fee")}
-                />
-              </>
-            ) : null}
-            <Rows
-              rows={[
-                { label: text.termRows.locked, value: form.shares === null ? "" : money(form.shares) },
-                ...(input.person
-                  ? []
-                  : [{ label: text.termRows.fee, value: form.fee === null ? "" : money(form.fee) }]),
-                { label: text.termRows.interest, value: text.termRows.interestValue },
-                {
-                  label: text.termRows.due,
-                  value: input.person
-                    ? text.personDue(termLabel(input.term))
-                    : clockTime(viewer.now + input.term, viewer.now),
-                },
-              ]}
-            />
-            <div className="app-actions">
-              <FormPress
-                id="borrow"
-                press={form.press}
-                problemField={`borrow-${form.problem?.field ?? "loan"}`}
-                label={
-                  input.person
-                    ? text.POST_ASK
-                    : form.loan === null || form.press === "blocked"
-                      ? text.BORROW_PLAIN
-                      : text.borrowButton(dollars(form.loan))
-                }
-                onPress={() => void send()}
+        <>
+          <MarketBox />
+          <div className="app-pair">
+            <form className="app-card" aria-label={text.BORROW_TITLE} onSubmit={(event) => event.preventDefault()}>
+              <AmountField
+                id="borrow-loan"
+                label={text.YOU_BORROW}
+                unit={text.DOLLARS}
+                value={input.loan}
+                onChange={(loan) => change({ loan })}
+                hint={text.borrowLimit(dollars(form.maxLoan))}
+                max={typed(form.maxLoan)}
+                problem={problemOn("loan")}
               />
-              {more ? (
-                <button type="button" className="app-press app-press-link" onClick={() => setMore(false)}>
-                  {text.CLOSE_FORM}
-                </button>
+              <AmountField
+                id="borrow-shares"
+                label={text.YOU_PUT_UP}
+                unit={text.SHARES}
+                value={form.sharesText}
+                onChange={(shares) => change({ shares })}
+                hint={input.shares === null ? text.sharesAuto : text.sharesHave(shareCount(form.maxShares))}
+                max={typed(form.maxShares)}
+                problem={problemOn("shares")}
+              />
+              <Choice
+                label={text.FOR_HOW_LONG}
+                options={text.TERMS.map(({ seconds, label }) => ({ value: seconds, label }))}
+                value={input.term}
+                onChange={(term) => change({ term })}
+              />
+              <Choice
+                label={text.WHO_LOCKS}
+                options={[
+                  { value: "program", label: text.PROGRAM_NOW },
+                  { value: "person", label: text.PERSON_LATER },
+                ]}
+                value={input.person ? "person" : "program"}
+                onChange={(who) => change({ person: who === "person" })}
+              />
+              {input.person ? (
+                <>
+                  <p className="app-small">{text.PERSON_NOTE}</p>
+                  <AmountField
+                    id="borrow-fee"
+                    label={text.FEE_OFFER}
+                    unit={text.DOLLARS}
+                    value={form.feeText}
+                    onChange={(fee) => change({ fee })}
+                    hint={text.termRows.fee}
+                    problem={problemOn("fee")}
+                  />
+                </>
               ) : null}
-            </div>
-          </form>
-          <HowItEnds form={form} />
-        </div>
+              <Rows
+                rows={[
+                  { label: text.termRows.locked, value: form.shares === null ? "" : money(form.shares) },
+                  ...(input.person
+                    ? []
+                    : [{ label: text.termRows.fee, value: form.fee === null ? "" : money(form.fee) }]),
+                  { label: text.termRows.interest, value: text.termRows.interestValue },
+                  {
+                    label: text.termRows.due,
+                    value: input.person
+                      ? text.personDue(termLabel(input.term))
+                      : clockTime(viewer.now + input.term, viewer.now),
+                  },
+                ]}
+              />
+              <div className="app-actions">
+                <FormPress
+                  id="borrow"
+                  press={form.press}
+                  problemField={`borrow-${form.problem?.field ?? "loan"}`}
+                  label={
+                    input.person
+                      ? text.POST_ASK
+                      : form.loan === null || form.press === "blocked"
+                        ? text.BORROW_PLAIN
+                        : text.borrowButton(dollars(form.loan))
+                  }
+                  onPress={() => void send()}
+                />
+                {more ? (
+                  <button type="button" className="app-press app-press-link" onClick={() => setMore(false)}>
+                    {text.CLOSE_FORM}
+                  </button>
+                ) : null}
+              </div>
+            </form>
+            <HowItEnds form={form} />
+          </div>
+        </>
       )}
     </>
   );

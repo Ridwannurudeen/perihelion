@@ -56,6 +56,13 @@ export interface Pool {
   borrowed: bigint;
 }
 
+/** What this market lends against what, and the addresses to look it up by. */
+export interface MarketFacts {
+  share: { code: string; issuer: Address };
+  cash: { code: string; issuer: Address };
+  pool: Address;
+}
+
 export interface Limits {
   minLoan: bigint;
   maxLoan: bigint;
@@ -126,6 +133,7 @@ export interface Progress {
 /** Everything a screen may ask of the chain. The fake and the real client both implement it. */
 export interface AppChain {
   kind: "test-account" | "freighter" | null;
+  market: MarketFacts;
   startTestAccount(onStep: (step: 1 | 2) => void): Promise<Result<Address>>;
   connectFreighter(): Promise<Result<Address>>;
   forget(): void;

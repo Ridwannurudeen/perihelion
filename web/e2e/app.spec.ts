@@ -90,6 +90,21 @@ test("a visitor borrows and repays, with the balances and a reload at each step"
   expect(errors).toEqual([]);
 });
 
+test("the borrow page names its shares, its dollars and its pool, with a link to each", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await start(page);
+  const market = main(page).getByRole("region", { name: "TESTSHARE / TESTUSD" });
+  await expect(market).toContainText("1.00 test dollars");
+  await expect(market).toContainText("20,000,000");
+  await market.getByText("About this market").click();
+  await expect(market.getByRole("link", { name: /^TESTSHARE/ })).toHaveAttribute("href", /\/testnet\/asset\/TESTSHARE-G[A-Z2-7]{55}$/);
+  await expect(market.getByRole("link", { name: /^TESTUSD/ })).toHaveAttribute("href", /\/testnet\/asset\/TESTUSD-G[A-Z2-7]{55}$/);
+  await expect(market.getByRole("link", { name: /^Lending pool/ })).toHaveAttribute("href", /\/testnet\/contract\/C[A-Z2-7]{55}$/);
+  await expectTidy(page, "the open market box");
+  await press(page, /^Borrow 800/);
+  await expect(market).toHaveCount(0);
+});
+
 test("a freeze turns the loan cold, and the locked cash pays the lenders", async ({ page }) => {
   await start(page);
   await press(page, /^Borrow 800/);

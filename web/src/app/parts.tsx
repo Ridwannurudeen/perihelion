@@ -28,6 +28,9 @@ export const txUrl = (hash: string) => `https://stellar.expert/explorer/testnet/
 export const accountUrl = (address: Address) =>
   `https://stellar.expert/explorer/testnet/${address.startsWith("C") ? "contract" : "account"}/${address}`;
 
+export const assetUrl = ({ code, issuer }: { code: string; issuer: Address }) =>
+  `https://stellar.expert/explorer/testnet/asset/${code}-${issuer}`;
+
 export function OutLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a className="app-out" href={href} target="_blank" rel="noreferrer">
