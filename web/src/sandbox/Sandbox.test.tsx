@@ -67,7 +67,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.RESULT_CLOSED).toBe("Closed");
     expect(copy.RIGHT_CLOSED_LINE).toBe("The pool got 800.00 back.");
-    expect(copy.LENDERS_PARTY).toBe("repaid in full on the right");
+    expect(copy.LENDERS_PARTY).toBe("repaid in full on the second loan");
     expect(copy.BUYER_PARTY).toBe(
       "spent about 800, has about 200 waiting in the covered escrow, and has a claim on 1,000 shares not yet collected",
     );
@@ -83,7 +83,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.USE_OWN_WALLET).toBe("Use my own testnet wallet");
     expect(copy.DIRECT_NOTE).toBe(
-      "On the left the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. On the right the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
+      "In the first loan the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. In the second loan the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
     );
     expect(copy.CLOSE_NOW_LINE).toBe(
       "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.",
@@ -128,7 +128,7 @@ describe("sandbox page copy", () => {
       "The team still controls the test assets, the direct pool's settings and both pools' backstop deposits.",
     );
     expect(copy.TWO_LOANS_INTRO).toBe(
-      "Two loans: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. On the left the buyer pays only when it gets the shares. On the right it pays first. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.",
+      "Two loans: 1,000 shares, 800 borrowed, 1,000 of buyer cash set aside. In the first loan the buyer pays only when it gets the shares. In the second it pays first. Freeze the shares, then try to close both. A loan closes when the lender gets its 800 back.",
     );
     expect(copy.LEFT_DIRECT_CLOSED_AFTER).toBe(
       "The direct loan closed after the freeze was lifted.",

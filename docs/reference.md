@@ -47,11 +47,11 @@ The dealer exit and the valuation guard have run locally only, on no public netw
 
 ### The practice markets
 
-[The app](https://perihelion.gudman.xyz/app) lets a visitor play every side of a covered loan on public testnet, with a free test account kept in the browser or with Freighter. It uses two markets that `scripts/open/deploy.sh` sets up. It writes their addresses to `market.testnet.json` and `market.drill.testnet.json` in `web/src/app`, and the setup transactions of both to `open.json` in `deployments`. In a build without the first file, `/app` opens the older borrow page.
+[The app](https://perihelion.gudman.xyz/app) lets a visitor play every side of a covered loan on public testnet, with a free test account kept in the browser or with Varial (formerly Freighter). It uses two markets that `scripts/open/deploy.sh` sets up. It writes their addresses to `market.testnet.json` and `market.drill.testnet.json` in `web/src/app`, and the setup transactions of both to `open.json` in `deployments`. In a build without the first file, `/app` opens the older borrow page.
 
 | Tab | What a visitor can do |
 |---|---|
-| [Borrow](https://perihelion.gudman.xyz/app?tab=borrow) | Borrow 10 to 8,000 test dollars for 5 minutes, 1 hour or 1 day, up to 80% of the shares put up. Our program locks the cash at once, or the visitor posts an ask and sends its link to another person. Repay, and the shares come back in the same transaction. |
+| [Borrow](https://perihelion.gudman.xyz/app?tab=borrow) | Borrow 10 to 8,000 test dollars for 5 minutes, 1 hour, 1 day or 7 days, up to 80% of the shares put up. Our program locks the cash at once, or the visitor posts an ask and sends its link to another person. Repay, and the shares come back in the same transaction. |
 | [Lend](https://perihelion.gudman.xyz/app?tab=lend) | Lend to the pool, and take the money out while the pool has cash. |
 | [Back a loan](https://perihelion.gudman.xyz/app?tab=back) | Lock cash for a person's ask or for a loan our program takes, and earn the fee when it opens. Cancel before it opens. Afterwards collect the cash, or the shares if the loan was not repaid. Loans past due are listed here, and anyone can close one without paying. |
 | [Issuer](https://perihelion.gudman.xyz/app?tab=issuer) | Freeze the shares of a loan the visitor is part of, lift the freeze, or take the shares back. If another loan is open, the page shows that it was not touched. |
