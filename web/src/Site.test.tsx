@@ -79,9 +79,11 @@ describe("marketing skip link", () => {
     expect(shown).toContain('<a class="launch" href="/app">Open app</a>');
     expect(shown).toContain('<a href="/app">Open app</a>');
     const menu = shown.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
-    expect(menu).not.toContain('href="/try"');
+    expect(menu).toContain('href="/try"');
+    expect(menu).toContain('<a href="/try">Try it</a>');
     expect(menu).toContain('href="/security#measured"');
-    expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(6);
+    expect(menu).toContain('href="/market"');
+    expect((menu.match(/<a /g) ?? []).length).toBeLessThanOrEqual(7);
   });
 
   it("gives the sandbox page the same menu, marks it current and leaves its layout to the page", () => {
@@ -94,6 +96,8 @@ describe("marketing skip link", () => {
     );
     expect(html).toContain('<a class="launch" href="/app">Open app</a>');
     expect(html).toContain('<a href="/try" aria-current="page">Try it</a>');
+    const menu = html.match(/<div id="menu"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+    expect(menu).toContain('<a href="/try" aria-current="page">Try it</a>');
     expect(html).not.toContain('class="reader"');
     expect((html.match(/id="content"/g) ?? []).length).toBe(1);
   });

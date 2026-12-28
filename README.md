@@ -6,7 +6,7 @@ Before a loan against tokenized fund shares opens, a buyer who wants those share
 
 The borrower can close the loan from that cash at any time. Once the loan is due or in liquidation, anyone can. The lender is a pool on Blend, a lending protocol on Stellar. Blend's code is unchanged, and the shares never enter the pool. Plain Blend with the same cash locked can also be repaid in a freeze, but there the issuer must approve the pool, and a take-back can fall on another borrower ([what the tests show](#what-the-tests-show)).
 
-**Try it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares are still frozen.
+**Try it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares are still frozen. As the borrower, you can also let the locked cash pay before the due date.
 
 **Judges: [the whole entry on one screen](docs/judges.md).** Reading the code? Start with [the four product contracts](#the-contracts), about 2,200 lines.
 
@@ -58,6 +58,8 @@ More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-
 
 ## Who needs it, and how it differs
 
+The need comes at three moments: a dealer with empty inventory, a position too large to sell quickly, or a holder who does not want to sell.
+
 **Lenders have said what stops them,** though not about us. The head of Templar, which lends on Stellar, [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens (the quote is in a picture on that page). LlamaRisk, reviewing a fund for Aave, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it. In Perihelion the buyer's cash is locked before the loan opens, and the buyer, not the lender, waits for the fund. [The full list, and where we fall short](docs/market.md#what-lenders-asked-for).
 
 **We expect the need to be largest where shares are slow to cash out.** We [checked six real assets](https://perihelion.gudman.xyz/market#assets), including one that does not need us:
@@ -74,7 +76,7 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 **Why would a buyer lock cash?** The buyer is a dealer willing to own the shares. It needs the issuer's approval to receive them, not to lock the cash. It could be the issuer's own dealer.
 
-- **What it earns.** In our pricing example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 at the start. If the loan is not repaid, it can also collect 1,000 shares for about 850 USDC, unless outside bidders took some.
+- **What it earns.** In our pricing example it locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 at the start. If the loan is not repaid, it can also collect 1,000 shares for about 850 USDC, unless outside bidders took some. Scaled to $100,000 locked for 30 days, that fee is about $493, and a take-back would cost the buyer about $98,800 (850 of every 860 locked).
 - **When it should not.** For the fee alone. Lending the same cash at 5%, our example rate, earns only 0.71 USDC less, and one take-back costs about 200 such fees. A dealer that does not want the shares should [simply lend](docs/pilot.md#2-reserve-provider-decision-sheet).
 - **Who would borrow against WTGX.** A company that holds it and needs USDC after the fund's cut-off, 3:30 p.m. in New York, when the fund's dealer has paused trading, the position is too large for it, or the company does not want to sell. We have [not yet confirmed](docs/pilot.md#1-a-wtgx-treasury-after-the-daily-cut-off) with a holder how often that happens.
 
@@ -118,7 +120,7 @@ cd keeper
 npm run check:public
 ```
 
-It compares the testnet records in this repository with Stellar: amounts, parties, steps and times. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer. On 27 December 2026 it gave 32 passed and 0 failed. Testnet keeps full transactions for about 7 days, so later some lines may say `COULD NOT CHECK`; the saved receipts are in [`deployments/`](deployments). The buyer-funded loans have [their own check](docs/buyer-funded.md).
+It compares the testnet records in this repository with Stellar: amounts, parties, steps and times. Each claim gets one line with a link to its transaction: `PASS`, `FAIL`, `OPEN` for what is not finished, or `COULD NOT CHECK` when the network gives no answer. On 27 December 2026 it gave 32 passed and 0 failed. After about 7 days Stellar's RPC no longer keeps a transaction's balances, so the balances come from the saved receipts in [`deployments/`](deployments) and the line says so. `COULD NOT CHECK` is for when the network gives no answer. The buyer-funded loans have [their own check](docs/buyer-funded.md).
 
 **The contracts.** Only these need Linux: the records check above and the web app below run anywhere with Node 24. Use Linux or WSL Ubuntu with Git, Make, a C compiler, Python 3 and rustup. Only `make verify` also needs [Stellar CLI 30.0.1](https://github.com/stellar/stellar-cli/releases/tag/v30.0.1).
 

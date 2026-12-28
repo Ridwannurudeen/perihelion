@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import Market from "./Market";
+import { SellOrBorrow } from "../components/RealAssets";
 
 it("says who the buyer is, what it earns, when it should not and who would use it first", () => {
   const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
@@ -22,4 +23,14 @@ it("does not deny the sandbox's public loans once the sandbox is deployed", () =
   expect(deployed).toContain(
     "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market.",
   );
+});
+
+
+it("starts the sell-or-borrow form on a holder who cannot sell, so the first answer is the loan", () => {
+  const html = renderToStaticMarkup(<SellOrBorrow />).replace(/<!-- -->/g, "");
+  expect(html).not.toMatch(/type="checkbox"[^>]*checked/);
+  expect(html).not.toContain("Percent lost by selling today");
+  expect(html).toContain("On cost alone, a loan comes out ahead.");
+  expect(html).toContain("You cannot sell. Borrowing costs about");
+  expect(html).not.toContain("Sell. It costs less than this loan.");
 });

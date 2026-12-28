@@ -168,7 +168,7 @@ export function Site({
       : sandbox
         ? { href: "/app", label: "Open app" }
         : main;
-  const menuLinks = links.filter(({ href }) => href !== main.href).slice(0, 6);
+  const menuLinks = links.filter(({ href }) => href !== launch?.href).slice(0, 7);
   const current = (href: string) => route === href;
   return (
     <>

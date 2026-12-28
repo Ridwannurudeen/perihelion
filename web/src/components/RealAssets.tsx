@@ -85,7 +85,7 @@ const ANSWERS = {
 export function SellOrBorrow() {
   const [dollars, setDollars] = useState("850");
   const [days, setDays] = useState("30");
-  const [canSell, setCanSell] = useState(true);
+  const [canSell, setCanSell] = useState(false);
   const [loss, setLoss] = useState("0");
   const amount = Number(dollars);
   const wait = Number(days);

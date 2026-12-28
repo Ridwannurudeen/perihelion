@@ -416,6 +416,15 @@ footer {
   gap: 4px clamp(18px, 2.2vw, 32px);
   padding-block: 40px;
 }
+@media (min-width: 901px) and (max-width: 1100px) {
+  nav {
+    gap: 14px;
+    font-size: 0.9rem;
+  }
+  #menu {
+    gap: 14px;
+  }
+}
 @media (max-width: 900px) {
   nav,
   main,
