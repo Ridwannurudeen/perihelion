@@ -202,4 +202,15 @@ describe("the practice market in memory", () => {
     expect(chains[0].kind).toBeNull();
     expect((await chains[0].read()).account).toBeNull();
   });
+
+  it("keeps a test key for a test account only", async () => {
+    const chain = createFakeChain(memoryStore());
+    expect(chain.testKey()).toBeNull();
+    must(await chain.startTestAccount(() => undefined));
+    expect(chain.testKey()).toMatch(/^S[A-Z2-7]{55}$/);
+    chain.forget();
+    expect(chain.testKey()).toBeNull();
+    must(await chain.connectFreighter());
+    expect(chain.testKey()).toBeNull();
+  });
 });

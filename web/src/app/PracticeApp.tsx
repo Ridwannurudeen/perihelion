@@ -92,9 +92,32 @@ function Balance({
   );
 }
 
+/** The test account's secret key: a button until it is pressed, and nothing of the key is on the page before. */
+export function SecretKey({ secret, onShow, onHide }: { secret: string | null; onShow(): void; onHide(): void }) {
+  return secret === null ? (
+    <button type="button" className="app-press app-press-link" onClick={onShow}>
+      {text.SHOW_KEY}
+    </button>
+  ) : (
+    <div className="app-sure" role="group" aria-label={text.KEY_LABEL}>
+      <p className="app-note" data-tone="warn">
+        {text.KEY_WARNING}
+      </p>
+      <p className="app-mono app-address">{secret}</p>
+      <CopyButton what={secret} kind="small">
+        {text.COPY_KEY}
+      </CopyButton>{" "}
+      <button type="button" className="app-press app-press-small" onClick={onHide}>
+        {text.HIDE_KEY}
+      </button>
+    </div>
+  );
+}
+
 function AccountBar() {
   const { chain, run, snapshot, forget } = useMarket();
   const [sure, setSure] = useState(false);
+  const [shown, setShown] = useState(false);
   const account = snapshot.account!;
   const wallet = chain.kind === "freighter";
   const topUp = () => void run("faucet", () => chain.faucet(), text.GOT_MONEY);
@@ -134,20 +157,25 @@ function AccountBar() {
               <button type="button" className="app-press app-press-link" onClick={forget}>
                 {text.DISCONNECT}
               </button>
-            ) : sure ? (
-              <div className="app-sure" role="group" aria-label={text.FORGET_TEST}>
-                <p>{text.FORGET_TEST_SURE}</p>
-                <button type="button" className="app-press app-press-small" onClick={forget}>
-                  {text.FORGET_YES}
-                </button>{" "}
-                <button type="button" className="app-press app-press-small" onClick={() => setSure(false)}>
-                  {text.FORGET_NO}
-                </button>
-              </div>
             ) : (
-              <button type="button" className="app-press app-press-link" onClick={() => setSure(true)}>
-                {text.FORGET_TEST}
-              </button>
+              <>
+                <SecretKey secret={shown ? chain.testKey() : null} onShow={() => setShown(true)} onHide={() => setShown(false)} />
+                {sure ? (
+                  <div className="app-sure" role="group" aria-label={text.FORGET_TEST}>
+                    <p>{text.FORGET_TEST_SURE}</p>
+                    <button type="button" className="app-press app-press-small" onClick={forget}>
+                      {text.FORGET_YES}
+                    </button>{" "}
+                    <button type="button" className="app-press app-press-small" onClick={() => setSure(false)}>
+                      {text.FORGET_NO}
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" className="app-press app-press-link" onClick={() => setSure(true)}>
+                    {text.FORGET_TEST}
+                  </button>
+                )}
+              </>
             )}
         </div>
       </details>

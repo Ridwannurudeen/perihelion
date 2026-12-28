@@ -187,6 +187,10 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       signer = null;
     },
 
+    testKey() {
+      return signer?.kind === "test-account" ? accounts.testSecret() : null;
+    },
+
     blank: () => ({
       now: Math.floor(Date.now() / 1000),
       program: market.contracts.desk,

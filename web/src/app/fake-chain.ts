@@ -61,7 +61,10 @@ interface FakeLoan {
   backerShares: bigint;
 }
 
-export type FakeMethod = Exclude<keyof AppChain, "kind" | "market" | "forget" | "blank">;
+export type FakeMethod = Exclude<keyof AppChain, "kind" | "market" | "forget" | "testKey" | "blank">;
+
+/** Well formed, and plainly not a real key. */
+export const FAKE_TEST_KEY = `S${"A".repeat(55)}`;
 
 export interface FakeState {
   /** Seconds this market's clock runs ahead of the real one. */
@@ -420,6 +423,10 @@ export function createFakeChain(
 
     forget() {
       session.set(null);
+    },
+
+    testKey() {
+      return session.get()?.kind === "test-account" ? FAKE_TEST_KEY : null;
     },
 
     blank: () => ({

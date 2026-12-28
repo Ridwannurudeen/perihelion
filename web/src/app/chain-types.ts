@@ -137,6 +137,8 @@ export interface AppChain {
   startTestAccount(onStep: (step: 1 | 2) => void): Promise<Result<Address>>;
   connectFreighter(): Promise<Result<Address>>;
   forget(): void;
+  /** The saved secret key while the account is the free test account; null for no account or a wallet. */
+  testKey(): string | null;
   /** Called at each step of every signed call, until the returned function is called. */
   onProgress?(listener: (progress: Progress) => void): () => void;
   /** What to draw for a new visitor before the first read has answered. */

@@ -235,6 +235,7 @@ export function Borrow() {
                 value={input.term}
                 onChange={(term) => change({ term })}
               />
+              <p className="app-small">{text.TERM_NOTE}</p>
               <Choice
                 label={text.WHO_LOCKS}
                 options={[

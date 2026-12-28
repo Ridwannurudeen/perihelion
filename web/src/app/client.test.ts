@@ -54,6 +54,24 @@ describe("the app's chain", () => {
     });
   });
 
+  it("gives the saved key for a test account only, and not after it is forgotten", async () => {
+    const funded = setup({ wallet: wallet() });
+    funded.network.fetchImpl = (async () => new Response("{}", { status: 200 })) as never;
+    const chain = funded.open();
+    expect(chain.testKey()).toBeNull();
+    await chain.startTestAccount(() => undefined);
+    const key = chain.testKey();
+    expect(key).toMatch(/^S[A-Z2-7]{55}$/);
+    expect(funded.open().testKey()).toBe(key);
+    chain.forget();
+    expect(chain.testKey()).toBeNull();
+    expect(funded.open().testKey()).toBeNull();
+    const connected = funded.open();
+    await connected.connectFreighter();
+    expect(connected.kind).toBe("freighter");
+    expect(connected.testKey()).toBeNull();
+  });
+
   it("does nothing without an account", async () => {
     const { open, network } = setup();
     const chain = open();

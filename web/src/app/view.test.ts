@@ -84,6 +84,16 @@ describe("numbers", () => {
     expect(dollars(programFee(10n * U, 300))).toBe("0.01");
   });
 
+  it("prices a 7-day loan by its seven days", () => {
+    const week = 604_800;
+    expect(termLabel(week)).toBe("7 days");
+    expect(programFee(1_000n * U, week)).toBe(11_506_850n);
+    expect(dollars(programFee(1_000n * U, week))).toBe("1.15");
+    expect(yearlyFee(programFee(1_000n * U, week), 1_000n * U, week)).toBe(
+      "That is about 6% a year on the cash you lock.",
+    );
+  });
+
   it("says what a fee comes to in a year on the locked cash", () => {
     const month = 30 * 86_400;
     expect(yearlyFee(programFee(1_000n * U, 300), 1_000n * U, 300)).toBe(
@@ -278,6 +288,7 @@ describe("a loan between two people", () => {
     // The due time is counted from a clock a little off the buyer's, so the term is one that the form offers.
     expect(againTerms({ ...loan, maturity: loan.drawBy + 3_650 }).term).toBe(3_600);
     expect(againTerms({ ...loan, maturity: loan.drawBy + 3_590 }).term).toBe(300);
+    expect(againTerms({ ...loan, maturity: loan.drawBy + 604_800 }).term).toBe(604_800);
     const { shares, loan: amount, term, fee } = againTerms(loan);
     must(await me.ask(shares, amount, term, fee));
     // A new ask is not the one that came back.

@@ -41,7 +41,13 @@ export const TOP_UP = "Get test money";
 export const GOT_MONEY = "Your test money is here.";
 export const ACCOUNT = "Account";
 export const TEST_ACCOUNT_NOTE =
-  "This account lives in this browser only. If you clear the browser's data, it is gone. It holds test money, so nothing of value is lost.";
+  "This account lives in this browser only. If you clear the browser's data, it is gone unless you saved its secret key. It holds test money, so nothing of value is lost.";
+export const SHOW_KEY = "Show secret key";
+export const HIDE_KEY = "Hide secret key";
+export const KEY_LABEL = "Secret key";
+export const COPY_KEY = "Copy secret key";
+export const KEY_WARNING =
+  "Test network only. Anyone with this key can use this account. Never send real money to it. To use the account elsewhere, import the key into the Varial (formerly Freighter) wallet and switch it to the test network.";
 export const FREIGHTER_NOTE = "This is your own Varial (formerly Freighter) wallet, on Stellar's test network.";
 export const FORGET_TEST = "Leave this test account";
 export const FORGET_TEST_SURE = "Leave it for good? Its loans stay on the network, but you can no longer act on them.";
@@ -88,7 +94,10 @@ export const TERMS = [
   { seconds: 300, label: "5 minutes" },
   { seconds: 3_600, label: "1 hour" },
   { seconds: 86_400, label: "1 day" },
+  { seconds: 604_800, label: "7 days" },
 ] as const;
+export const TERM_NOTE =
+  "This practice market goes up to 7 days. The loan contracts take later due dates; our tests run 30-day loans.";
 export const MAX = "Max";
 export const WHO_LOCKS = "Who locks the cash behind it?";
 export const PROGRAM_NOW = "Our program, now";
