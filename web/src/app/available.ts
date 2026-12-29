@@ -15,12 +15,24 @@ const clients = import.meta.glob<{
   createAppChain: (market: object) => AppChain;
 }>("./client.ts");
 const drillMarkets = import.meta.glob<unknown>("./market.drill.testnet.json", { import: "default" });
+const workingMarkets = import.meta.glob<unknown>("./market.working.testnet.json", { import: "default" });
 
 const one = <T,>(found: Record<string, () => Promise<T>>) => Object.values(found)[0];
 
 const loadMarket = one(markets);
 const loadClient = one(clients);
 const loadDrillMarket = one(drillMarkets);
+const loadWorkingMarket = one(workingMarkets);
+
+/**
+ * `/app?market=working` is a page of its own: the same app on the test market
+ * whose locked cash is deposited in the pool. It is not linked from the menu.
+ */
+export const wantsWorking = (search: string): boolean =>
+  new URLSearchParams(search).get("market") === "working";
+
+/** This build has the working-cash test market. */
+export const workingAppHere = loadWorkingMarket !== undefined && loadClient !== undefined;
 
 /** `/app?fake` on a development server runs the app on the market in memory. */
 export const wantsFake = (search: string): boolean =>
@@ -31,6 +43,7 @@ export const practiceAppHere = loadMarket !== undefined && loadClient !== undefi
 
 /** Plain /app is the practice app; `?view=borrow` keeps the older borrow page. */
 export function opensPracticeApp(search: string): boolean {
+  if (wantsWorking(search)) return workingAppHere;
   return wantsFake(search) || (practiceAppHere && new URLSearchParams(search).get("view") !== "borrow");
 }
 
@@ -40,8 +53,9 @@ export async function loadChain(search: string): Promise<AppChain | null> {
     const { developmentChain } = await import("./fake-browser");
     return developmentChain();
   }
-  if (!loadMarket || !loadClient) return null;
-  const [file, { parseAppMarket, createAppChain }] = await Promise.all([loadMarket(), loadClient()]);
+  const load = wantsWorking(search) ? loadWorkingMarket : loadMarket;
+  if (!load || !loadClient) return null;
+  const [file, { parseAppMarket, createAppChain }] = await Promise.all([load(), loadClient()]);
   const market = parseAppMarket(file);
   return market && createAppChain(market);
 }
@@ -56,7 +70,7 @@ export async function loadDrill(
     const [screen, { developmentDrill }] = await Promise.all([import("./drill/Drill"), import("./drill/fake")]);
     return { Screen: screen.default, connect: developmentDrill };
   }
-  if (!loadDrillMarket) return null;
+  if (!loadDrillMarket || wantsWorking(search)) return null;
   const [file, screen, { createDrillChain, parseDrillMarket }] = await Promise.all([
     loadDrillMarket(),
     import("./drill/Drill"),

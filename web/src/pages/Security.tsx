@@ -332,7 +332,7 @@ export default function Security({
           </tbody>
         </table>
         <p>
-          Local tests against Blend&apos;s own, unchanged contract code: 380 of
+          Local tests against Blend&apos;s own, unchanged contract code: 392 of
           them. Our direct loan is our own contract, not a plain Blend position.
           The borrower of a frozen covered loan can still repay.
         </p>

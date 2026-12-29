@@ -417,6 +417,13 @@ body:has(.app) .mast {
 .app .app-note[data-tone="warn"] {
   background: var(--app-amber-soft);
 }
+.app .app-working h2 {
+  margin: 4px 0 8px;
+  font-size: 1.15rem;
+}
+.app .app-working p {
+  margin: 0 0 8px;
+}
 
 /* --------------------------------------------------------------- layout */
 

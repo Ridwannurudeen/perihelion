@@ -6,6 +6,9 @@
 #               of their own loan, inside one call at a time
 # MARKET=earn   the earning market; its test dollar rises 4% a year on the
 #               market's price feed, and a window pays plain test dollars for it
+# MARKET=working the working-cash market; the price is fixed at 1.00 and each
+#               loan's escrow is the test contract working-escrow, which puts the
+#               buyer's cash in the pool while the loan is open
 #
 # Every market has its own keys, state directory and output files. This file
 # sends nothing and creates nothing.
@@ -20,7 +23,8 @@ case "$MARKET" in
   open) PRICE_FEED=fixed; MARKET_FILE=market.$NETWORK.json ;;
   drill) PRICE_FEED=drill; MARKET_FILE=market.drill.$NETWORK.json ;;
   earn) PRICE_FEED=rising; MARKET_FILE=market.earn.$NETWORK.json ;;
-  *) echo "MARKET must be open, drill or earn (got '$MARKET')" >&2; exit 2 ;;
+  working) PRICE_FEED=fixed; MARKET_FILE=market.working.$NETWORK.json ;;
+  *) echo "MARKET must be open, drill, earn or working (got '$MARKET')" >&2; exit 2 ;;
 esac
 
 OPEN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -35,6 +39,13 @@ if [ "$MARKET" = earn ]; then
   PLAIN_CODE=TESTUSD
   RECORD_NAME=earn
   LOCAL_PORT_DEFAULT=8073
+fi
+# The loans' escrow code. Only the working-cash market differs from the release.
+ESCROW_WASM_FILE=""
+if [ "$MARKET" = working ]; then
+  RECORD_NAME=working
+  LOCAL_PORT_DEFAULT=8074
+  ESCROW_WASM_FILE=$OPEN_ROOT/gates/testdata/working_escrow.wasm
 fi
 
 if [ "$NETWORK" = testnet ]; then

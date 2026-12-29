@@ -10,7 +10,7 @@ import {
 } from "./routes";
 import { sandboxAvailable } from "./lib/site-features";
 import { configuredOrigin } from "./lib/canonical";
-import { loadChain, loadDrill, opensPracticeApp, practiceAppHere } from "./app/available";
+import { loadChain, loadDrill, opensPracticeApp, practiceAppHere, wantsWorking } from "./app/available";
 import "./fonts.css";
 import "./motion.css";
 import { installMotion } from "./motion";
@@ -150,7 +150,11 @@ async function loadPage() {
     if (chain)
       return (
         <Site route={route}>
-          <PracticeApp chain={chain} drill={drill && <drill.Screen connect={drill.connect} />} />
+          <PracticeApp
+            chain={chain}
+            drill={drill && <drill.Screen connect={drill.connect} />}
+            working={wantsWorking(location.search)}
+          />
         </Site>
       );
   }

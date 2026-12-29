@@ -6,11 +6,13 @@
 #   MARKET=open  NETWORK=testnet bash scripts/open/deploy.sh
 #   MARKET=drill NETWORK=testnet bash scripts/open/deploy.sh
 #   MARKET=earn  NETWORK=testnet bash scripts/open/deploy.sh
+#   MARKET=working NETWORK=testnet bash scripts/open/deploy.sh
 #
 # MARKET also picks the price feed: open has a fixed price; drill has the demo
 # feed and the drill desk, which moves the price of one loan at a time; earn has
 # a feed on which the cash rises 4% a year, and the window that pays plain test
-# dollars for it.
+# dollars for it. working has the fixed price, and its cover deploys the test
+# escrow working-escrow, which puts each buyer's cash in the pool.
 #
 # The transaction journal, the recovery of interrupted sends, the fee bids and
 # the setup of Blend are those of scripts/sandbox/deploy.sh, which this script
@@ -84,6 +86,7 @@ TRIAL_SECOND=$KEY_PREFIX-trial-second
 TRIAL_OTHER=$KEY_PREFIX-trial-other
 ALL_KEYS=("$ADMIN_KEY" "$SHARE_KEY" "$CASH_KEY" "$BLND_KEY" "$TRIAL_VISITOR" "$TRIAL_SECOND" "$TRIAL_OTHER")
 WASM_DIR=${OPEN_WASM_DIR:-$WASM_DIR}
+ESCROW_FILE=${ESCROW_WASM_FILE:-$WASM_DIR/covered_escrow.wasm}
 DESK_WASM=$WASM_DIR/open_desk.wasm
 QUOTE_WASM=$WASM_DIR/reserve_quote.wasm
 DRILL_WASM=$WASM_DIR/drill_desk.wasm
@@ -326,6 +329,7 @@ stage_pools() {
   local out name=Practice
   if [ "$MARKET" = drill ]; then name=AuctionDrill; fi
   if [ "$MARKET" = earn ]; then name=EarningCash; fi
+  if [ "$MARKET" = working ]; then name=WorkingCash; fi
   if [ -z "${POOL:-}" ]; then
     out=$(run pool_covered_deploy "$S" contract invoke "${NET[@]}" --source "$ADMIN_KEY" --id "$FACTORY" -- deploy \
       --admin "$ADMIN_ADDR" --name "$name" --salt "$SALT_POOL_COVERED" --oracle "$ORACLE" \
@@ -585,7 +589,7 @@ stage_trial() {
   run trial_house_repay invoke_node "$TRIAL_SECOND" "$DESK" house_repay "[$(A "$s"),$(A "$HOUSE_ESCROW")]" >/dev/null
   local escrow
   for escrow in "$BORROW_ESCROW" "$PAIR_ESCROW" "$HOUSE_ESCROW"; do
-    expect_code "loan contract $escrow" "$escrow" "$WASM_DIR/covered_escrow.wasm"
+    expect_code "loan contract $escrow" "$escrow" "$ESCROW_FILE"
   done
   expect_code "paid buyer $PAIR_QUOTE" "$PAIR_QUOTE" "$QUOTE_WASM"
 
@@ -622,7 +626,8 @@ stage_extend() {
   wasms=$(file_hash "$DESK_WASM"),$(file_hash "$QUOTE_WASM"),$(file_hash "$ORACLE_WASM")
   if [ "$MARKET" = drill ]; then contracts+=,$DRILL wasms+=,$(file_hash "$DRILL_WASM"); fi
   if [ "$MARKET" = earn ]; then contracts+=,$PLAIN,$WINDOW wasms+=,$(file_hash "$WINDOW_WASM"); fi
-  for f in cover covered_escrow note pool_governor issuer_controller; do wasms+=,$(file_hash "$WASM_DIR/$f.wasm"); done
+  wasms+=,$(file_hash "$ESCROW_FILE")
+  for f in cover note pool_governor issuer_controller; do wasms+=,$(file_hash "$WASM_DIR/$f.wasm"); done
   for f in pool backstop comet emitter pool_factory; do wasms+=,$(file_hash "$BLEND_WASM/$f.wasm"); done
   python3 "$OPEN_DIR/lifetimes.py" plan "$S" "$RPC" "$HORIZON" "$RECOVERY" "$plan" "$EXTEND_LEDGERS" "$contracts" "$wasms"
   local rows row
@@ -688,7 +693,7 @@ MSG
     return 2
   fi
   local f
-  local -a needed=("$DESK_WASM" "$ORACLE_WASM")
+  local -a needed=("$DESK_WASM" "$ORACLE_WASM" "$ESCROW_FILE")
   if [ "$MARKET" = drill ]; then needed+=("$DRILL_WASM"); fi
   if [ "$MARKET" = earn ]; then needed+=("$WINDOW_WASM"); fi
   for f in "${needed[@]}"; do [ -f "$f" ] || refuse "$f is missing"; done

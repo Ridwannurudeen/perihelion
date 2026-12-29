@@ -22,6 +22,14 @@ export const LIMITS = {
   href: "/security#limits",
 } as const;
 
+/** The page at /app?market=working, a test market of its own. */
+export const working = {
+  title: "A test: locked cash that earns in the pool",
+  lead: "On this test market the cash a buyer locks does not wait idle. It goes into the same lending pool as a deposit and earns the pool's rate while the loan is open. When the loan closes, the deposit pays what is owed and the buyer gets the rest. It runs a new contract that is only on a test branch, with its own shares, dollars and pool.",
+  risk: "What the buyer gives up: its deposit shares any loss of the pool. While every dollar in the pool is lent out, the part above the debt waits until a lender brings cash, and somebody may have to bring cash first to close a loan during a pool freeze.",
+  back: { text: "Back to the main app", href: "/app" },
+} as const;
+
 export const TABS = {
   borrow: { label: "Borrow", short: "Borrow" },
   lend: { label: "Lend", short: "Lend" },

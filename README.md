@@ -27,7 +27,7 @@ All test money. Our program plays whoever is missing; My positions links every s
 
 ## What the tests show
 
-These are local tests. The 380-test suite runs against Blend's own contract files.
+These are local tests. The 392-test suite runs against Blend's own contract files.
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
