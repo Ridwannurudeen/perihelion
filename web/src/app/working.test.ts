@@ -28,7 +28,7 @@ describe("the working-cash page", () => {
     const html = renderToStaticMarkup(createElement(WorkingNote));
     expect(html).toContain(text.working.title);
     expect(html).toContain(text.working.lead.replace(/'/g, "&#x27;"));
-    expect(html).toContain(text.working.risk);
+    expect(html).toContain(text.working.risk.replace(/'/g, "&#x27;"));
     expect(html).toContain(`href="${text.working.back.href}"`);
   });
 });
