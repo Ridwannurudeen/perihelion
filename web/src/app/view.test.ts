@@ -413,8 +413,8 @@ it("does not guess how a closed loan ended", () => {
   const closed: Loan = {
     escrow: "CLOAN", quote: "CQUOTE", borrower: "GOTHER", backer: me,
     shares: 1000n * U, loan: 800n * U, reserve: 1000n * U, fee: U, maturity: 900, drawBy: 100,
-    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null,
-    borrowerShares: 0n, backerCash: 200n * U, backerShares: 0n,
+    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null, closerFee: 0n,
+    borrowerShares: 0n, backerCash: 200n * U, inPool: 0n, backerShares: 0n,
   };
   const card = loanCard(closed, viewer);
   expect(card).toMatchObject({

@@ -117,3 +117,23 @@ describe("what a refusal means", () => {
     });
   });
 });
+
+describe("a market whose locked cash works in the pool", () => {
+  const working = new Actions({ ...market, working: true });
+
+  it("takes a closed loan's deposit out of the pool through the escrow, with the working escrow's own calls", () => {
+    const step = working.release(quoted);
+    expect(step).toMatchObject({ contractId: quoted.escrow, method: "release", label: "Took the locked cash out of the pool" });
+    expect(step.args(NOW)).toEqual({});
+    expect(step.spec.funcs().map((fn) => fn.name().toString())).toContain("release");
+    expect(actions.release(quoted).spec.funcs().map((fn) => fn.name().toString())).not.toContain("release");
+  });
+
+  it("says why the working escrow refused", () => {
+    for (const code of [22, 23, 24]) {
+      const said = explainRefusal({ code, contract: quoted.escrow, message: "" }, "escrow", quoted.escrow, market);
+      expect(said.kind).toBe("refused");
+      expect(said.detail).not.toMatch(/error/);
+    }
+  });
+});

@@ -3,6 +3,10 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import type { Spec } from "@stellar/stellar-sdk/contract";
 import { Client as EscrowClient, EscrowError } from "../contracts/covered-escrow";
+import {
+  Client as WorkingEscrowClient,
+  EscrowError as WorkingEscrowError,
+} from "../contracts/working-escrow";
 import { Client as PoolClient, PoolError } from "../contracts/pool";
 import type { AppMarket } from "./app-market";
 import { Client as DeskClient, DeskError, type LoanRef } from "./bindings/open-desk";
@@ -11,6 +15,8 @@ import type { Address, Ask, FailureKind, Loan } from "./chain-types";
 import { LABELS } from "./history";
 import { LENT_OUT, type Explained, type Refusal, type Step } from "./invoke";
 import { clientOptions } from "./reads";
+
+const RELEASE_LABEL = "Took the locked cash out of the pool";
 
 /** How long a borrower has to draw after a backer locks cash. */
 export const DRAW_WINDOW_SECONDS = 600;
@@ -55,6 +61,10 @@ const ESCROW: Codes = {
   5: say("refused", "The locked cash does not cover the debt."),
   6: say("not-enough", "The payment is smaller than the debt."),
   21: say("already-ended", "The due time has passed, so the loan cannot open."),
+  // Only the escrow whose locked cash works in the pool has these.
+  22: say("refused", "The locked cash is less than the shares let the loan owe before anyone may close it."),
+  23: say("refused", "The price feed has no price for the shares or the cash right now. Try again later."),
+  24: say("refused", "The pool cannot pay out enough cash to close the loan right now. Try again when it has more."),
 };
 
 const QUOTE: Codes = {
@@ -80,7 +90,7 @@ type Target = "desk" | "escrow" | "quote" | "pool";
 
 const TARGETS: Record<Target, { codes: Codes; names: Partial<Record<number, { message: string }>> }> = {
   desk: { codes: DESK, names: DeskError },
-  escrow: { codes: ESCROW, names: EscrowError },
+  escrow: { codes: ESCROW, names: { ...EscrowError, ...WorkingEscrowError } },
   quote: { codes: QUOTE, names: QuoteError },
   pool: { codes: POOL, names: PoolError },
 };
@@ -129,7 +139,11 @@ export class Actions {
     const { desk, pool } = market.contracts;
     this.specs = {
       desk: new DeskClient(clientOptions(market, desk)).spec,
-      escrow: new EscrowClient(clientOptions(market, ANY_CONTRACT)).spec,
+      // The working escrow has every call of the released one, and `release`.
+      escrow: (market.working
+        ? new WorkingEscrowClient(clientOptions(market, ANY_CONTRACT))
+        : new EscrowClient(clientOptions(market, ANY_CONTRACT))
+      ).spec,
       quote: new QuoteClient(clientOptions(market, ANY_CONTRACT)).spec,
       pool: new PoolClient(clientOptions(market, pool)).spec,
     };
@@ -213,8 +227,9 @@ export class Actions {
     return this.order("refill", {});
   }
 
-  private onEscrow(escrow: Address, method: string, args: object): Step<null> {
+  private onEscrow(escrow: Address, method: string, args: object, label?: string): Step<null> {
     return this.step<null>("escrow", escrow, method, () => args, {
+      ...(label ? { label } : {}),
       parse: () => null,
       escrow: () => escrow,
     });
@@ -345,6 +360,15 @@ export class Actions {
 
   repayProgramLoan(me: Address, loan: Loan): Step<null> {
     return this.order("house_repay", { backer: me, escrow: loan.escrow }, loan.escrow);
+  }
+
+  /**
+   * On a market whose locked cash works in the pool: take what the pool lets out
+   * of a closed loan's deposit into its contract, and pay a closer any fee it is
+   * owed. Anyone may. A paid buyer contract collects only cash its loan holds.
+   */
+  release(loan: Loan): Step<null> {
+    return this.onEscrow(loan.escrow, "release", {}, RELEASE_LABEL);
   }
 
   collectBacking(loan: Loan): Step<null> {

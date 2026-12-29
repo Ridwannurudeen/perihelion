@@ -32,6 +32,8 @@ export interface AppMarket {
   /** The ledger that holds the desk's deployment. Nothing of this market is older. */
   deployedLedger: number;
   firstLoanIndex: number;
+  /** Its loans run working-escrow, which keeps the locked cash in the pool as a deposit. */
+  working: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,5 +92,6 @@ export function parseAppMarket(value: unknown): AppMarket | null {
     contracts: contracts as AppMarket["contracts"],
     deployedLedger: value.deployedLedger,
     firstLoanIndex: value.firstLoanIndex,
+    working: typeof value.contracts.workingEscrowWasmHash === "string",
   };
 }

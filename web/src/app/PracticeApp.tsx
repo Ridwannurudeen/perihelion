@@ -202,8 +202,10 @@ const EXAMPLE: Loan = {
   shareState: "frozen",
   debt: 800n * UNIT,
   paid: null,
+  closerFee: 0n,
   borrowerShares: 0n,
   backerCash: 0n,
+  inPool: 0n,
   backerShares: 0n,
 };
 

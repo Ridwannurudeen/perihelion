@@ -227,6 +227,9 @@ export const loan = {
     `The shares are gone from the loan. The ${locked} locked before it opened is still there for the lenders.`,
   takenRepay: "If you repay now, you pay in full and get no shares back.",
   collectCash: (parts: string) => `Collect ${parts}`,
+  release: (cash: string) => `Take ${cash} out of the pool`,
+  inPoolText: (cash: string) =>
+    `Of what you can collect, ${cash} is still a deposit in the lending pool. Take it out of the pool first, then collect. While every dollar in the pool is lent out, it waits for a lender to bring cash.`,
   stranger: "A loan between other people",
   strangerText:
     "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them. You earn nothing and pay only the network fee, in test XLM.",
@@ -355,6 +358,7 @@ export const end = {
   frozenSharesText: (paid: string, fee: string, rest: string) =>
     `Paid ${paid}, earned the ${fee} fee, gets ${rest} back. Holds no shares until the freeze is lifted. That is the risk a buyer is paid for.`,
   lost: (net: string) => `Lost ${net} test dollars`,
+  closerTook: (fee: string) => `Another account closed the loan and earned ${fee} of the buyer's cash for it.`,
   lostText: (paid: string, fee: string, rest: string) =>
     `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee does not cover that risk.`,
   compare: "Compare with a buyer that pays only when it gets the shares",
@@ -530,6 +534,7 @@ export const done = {
   openProgram: "The loan is open. You have the fee.",
   repayProgram: "Our program repaid. You have your cash back.",
   collect: "Collected. It is in your account.",
+  release: "The pool let out what it could. Collect it next.",
 } as const;
 
 export const FAILED: Record<FailureKind, string> = {

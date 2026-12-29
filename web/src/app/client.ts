@@ -241,6 +241,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     cancelBacking: (loan) => act(() => actions.cancelBacking(loan)),
     openProgramLoan: (loan) => act((me) => actions.openProgramLoan(me, loan)),
     repayProgramLoan: (loan) => act((me) => actions.repayProgramLoan(me, loan)),
+    release: (loan) => act(() => actions.release(loan)),
     collectBacking: (loan) => act(() => actions.collectBacking(loan)),
   };
 }

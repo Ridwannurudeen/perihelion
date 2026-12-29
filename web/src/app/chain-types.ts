@@ -38,9 +38,13 @@ export interface Loan {
   debt: bigint;
   /** What the lenders were paid at the close, or null while open or unread. */
   paid: bigint | null;
+  /** What a closer earned from the buyer's cash at the close, on a market whose locked cash works in the pool. */
+  closerFee: bigint;
   /** Cash and shares the borrower or the backer can still collect. */
   borrowerShares: bigint;
   backerCash: bigint;
+  /** The part of `backerCash` still deposited in the pool, on a market whose locked cash works there. */
+  inPool: bigint;
   backerShares: bigint;
 }
 
@@ -166,5 +170,7 @@ export interface AppChain {
   cancelBacking(loan: Loan): Promise<Result>;
   openProgramLoan(loan: Loan): Promise<Result>;
   repayProgramLoan(loan: Loan): Promise<Result>;
+  /** Take what the pool lets out of a closed loan's deposit into the loan, on a market whose locked cash works there. */
+  release(loan: Loan): Promise<Result>;
   collectBacking(loan: Loan): Promise<Result>;
 }

@@ -14,10 +14,13 @@ export interface Closing {
   ending: Exclude<Ending, null>;
   /** What the pool received for the debt. */
   paid: bigint;
+  /** What a closer earned from the buyer's cash, on a market whose locked cash works in the pool. */
+  closerFee: bigint;
 }
 
 export interface ClosingLoan {
   escrow: Address;
+  borrower: Address;
   /** The buyer of the escrow: the paid buyer contract, or the backer of a program loan. */
   buyer: Address;
   reserve: bigint;
@@ -51,9 +54,23 @@ function transferAmount(data: xdr.ScVal): bigint {
   return amount;
 }
 
+/** Blend's `repay` event carries the cash repaid, then the debt tokens burnt. */
+function repaidAmount(data: xdr.ScVal): bigint {
+  const value = scValToNative(data) as unknown;
+  const amount = Array.isArray(value) ? (value[0] as unknown) : null;
+  if (typeof amount !== "bigint") throw new Error("A repayment has no readable amount.");
+  return amount;
+}
+
 /**
- * `repay` hands the whole locked cash back in the same transaction. `settle`
- * never does: it leaves what the debt did not use in the escrow.
+ * What the pool received is Blend's own `repay` event for the escrow. An
+ * escrow whose cash is deposited in the pool nets the deposit against the debt,
+ * so the cash moving between the escrow and the pool is the difference, not the
+ * debt; without a `repay` event that difference is all there is to read.
+ *
+ * The loan was repaid when the borrower's own cash paid the debt, or when the
+ * escrow handed the whole locked cash back in the same transaction. `settle`
+ * by a closer never does either: the locked cash pays.
  */
 export function closingFrom(
   events: readonly xdr.ContractEvent[],
@@ -61,7 +78,10 @@ export function closingFrom(
   cashId: Address,
   poolId: Address,
 ): Closing {
-  let paid = 0n;
+  let moved = 0n;
+  let repaid: bigint | null = null;
+  let fromBorrower = 0n;
+  let closerFee = 0n;
   let returned = false;
   for (const event of events) {
     const id = event.contractId();
@@ -73,15 +93,23 @@ export function closingFrom(
     const topics = body.topics();
     const name = topicText(topics[0]);
     if (contract === loan.escrow && name === "cash_held") returned = true;
+    if (contract === loan.escrow && name === "closer_paid") closerFee += transferAmount(body.data());
+    if (contract === poolId && name === "repay" && topicText(topics[1]) === cashId && topicText(topics[2]) === loan.escrow) {
+      repaid = (repaid ?? 0n) + repaidAmount(body.data());
+    }
     if (contract !== cashId || name !== "transfer") continue;
     const from = topicText(topics[1]);
     const to = topicText(topics[2]);
     const amount = transferAmount(body.data());
-    if (from === loan.escrow && to === poolId) paid += amount;
-    if (from === poolId && to === loan.escrow) paid -= amount;
+    if (from === loan.escrow && to === poolId) moved += amount;
+    if (from === poolId && to === loan.escrow) moved -= amount;
+    if (from === loan.borrower && to === loan.escrow) fromBorrower += amount;
+    if (from === loan.escrow && to === loan.borrower) fromBorrower -= amount;
     if (from === loan.escrow && to === loan.buyer && amount === loan.reserve) returned = true;
   }
-  return { ending: returned ? "repaid" : "paid-by-cash", paid };
+  const paid = repaid ?? (moved > 0n ? moved : 0n);
+  const byBorrower = paid > 0n && fromBorrower >= paid;
+  return { ending: returned || byBorrower ? "repaid" : "paid-by-cash", paid, closerFee };
 }
 
 export class Closings {
@@ -180,9 +208,12 @@ export class Closings {
         Address,
         Closing["ending"],
         string,
+        string?,
       ][];
-      for (const [escrow, ending, paid] of saved) {
-        this.known.set(escrow, { ending, paid: BigInt(paid) });
+      for (const [escrow, ending, paid, closerFee] of saved) {
+        // An earlier reader counted a netted closing as negative: it is read again.
+        if (BigInt(paid) < 0n) continue;
+        this.known.set(escrow, { ending, paid: BigInt(paid), closerFee: BigInt(closerFee ?? "0") });
       }
     } catch {
       // Unreadable: the closings are read from the chain again.
@@ -190,7 +221,12 @@ export class Closings {
   }
 
   private save(): void {
-    const list = [...this.known].map(([escrow, { ending, paid }]) => [escrow, ending, String(paid)]);
+    const list = [...this.known].map(([escrow, { ending, paid, closerFee }]) => [
+      escrow,
+      ending,
+      String(paid),
+      String(closerFee),
+    ]);
     try {
       this.storage.setItem(this.key, JSON.stringify(list.slice(-200)));
     } catch {

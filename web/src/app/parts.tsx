@@ -444,6 +444,7 @@ export function useLoanAction() {
       cancelBacking: [() => chain.cancelBacking(loan), text.done.cancelBacking],
       openProgramLoan: [() => chain.openProgramLoan(loan), text.done.openProgram],
       repayProgramLoan: [() => chain.repayProgramLoan(loan), text.done.repayProgram],
+      release: [() => chain.release(loan), text.done.release],
       collectBacking: [() => chain.collectBacking(loan), text.done.collect],
     };
     const [step, said] = steps[action];

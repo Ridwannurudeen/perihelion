@@ -207,7 +207,7 @@ describe("one loan, as the contracts hold it", () => {
       .quote(loan.quote, QuoteStatus.Drawn)
       .escrow(loan.escrow, EscrowStatus.Settled);
     expect(look(loan, closed)).toMatchObject({ state: "closed", ending: null, paid: null });
-    expect(look(loan, closed, ended({ ending: "repaid", paid: 9n }))).toMatchObject({
+    expect(look(loan, closed, ended({ ending: "repaid", paid: 9n, closerFee: 0n }))).toMatchObject({
       ending: "repaid",
       paid: 9n,
       borrowerShares: 0n,
@@ -225,6 +225,23 @@ describe("one loan, as the contracts hold it", () => {
       .balance(share, loan.quote, 1n)
       .balance(cash, loan.quote, 3n);
     expect(look(loan, closed)).toMatchObject({ borrowerShares: 4n, backerShares: 7n, backerCash: 5n });
+  });
+  it("counts a deposit still in the pool as the buyer's, less a fee owed to a closer", () => {
+    const closed = new Ledger()
+      .quote(loan.quote, QuoteStatus.Drawn)
+      .escrow(loan.escrow, EscrowStatus.Settled, 8n, {
+        Owed: map({ amount: amount(3n), to: nativeToScVal(OTHER, { type: "address" }) }),
+      })
+      .balance(cash, loan.escrow, 2n)
+      .position(loan.escrow, "supply", 100n);
+    // 100 bTokens at a rate of 1.1 are 110 in the pool.
+    expect(look(loan, closed)).toMatchObject({ backerCash: 109n, inPool: 109n });
+    expect(() => loanFrom(loan, closed.entries, null, market, unread)).toThrow(/rates could not be read/);
+    const paidOut = new Ledger()
+      .quote(loan.quote, QuoteStatus.Drawn)
+      .escrow(loan.escrow, EscrowStatus.Settled)
+      .balance(cash, loan.escrow, 2n);
+    expect(look(loan, paidOut)).toMatchObject({ backerCash: 2n, inPool: 0n });
   });
 });
 
@@ -338,7 +355,7 @@ describe("one picture of the market", () => {
           return seenAt(closed.entries);
         },
       },
-      ended({ ending: "repaid", paid: 9n }),
+      ended({ ending: "repaid", paid: 9n, closerFee: 0n }),
     );
     expect((await market.read(null)).recent).toMatchObject([{ backerCash: 3n }]);
     closed.balance(cash, loan.quote, 0n);

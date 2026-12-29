@@ -321,6 +321,7 @@ export type LoanAction =
   | "cancelBacking"
   | "openProgramLoan"
   | "repayProgramLoan"
+  | "release"
   | "collectBacking";
 
 export interface Viewer {
@@ -413,7 +414,10 @@ export function endOf(loan: Loan, viewer: Viewer): LoanCard["end"] {
   const shares = shareCount(loan.shares);
   const fee = dollars(loan.fee);
   const locked = dollars(loan.reserve);
-  const rest = dollars(loan.reserve > paidRaw ? loan.reserve - paidRaw : 0n);
+  // A closer's fee, on a market whose locked cash works in the pool, came from the buyer's cash too.
+  const spent = paidRaw + loan.closerFee;
+  const rest = dollars(loan.reserve > spent ? loan.reserve - spent : 0n);
+  const closer = loan.closerFee > 0n ? ` ${text.end.closerTook(dollars(loan.closerFee))}` : "";
   const name = (address: Address, role: string) =>
     address === viewer.me
       ? `${text.YOU}, ${role.replace(/^The/, "the")}`
@@ -453,13 +457,13 @@ export function endOf(loan: Loan, viewer: Viewer): LoanCard["end"] {
       taken
         ? {
             ...buyer,
-            verdict: text.end.lost(dollars(paidRaw > loan.fee ? paidRaw - loan.fee : 0n)),
-            detail: text.end.lostText(paid, fee, rest),
+            verdict: text.end.lost(dollars(spent > loan.fee ? spent - loan.fee : 0n)),
+            detail: text.end.lostText(paid, fee, rest) + closer,
             tone: "bad",
           }
         : frozen
-          ? { ...buyer, verdict: text.end.frozenShares(shares), detail: text.end.frozenSharesText(paid, fee, rest), tone: "cold" }
-          : { ...buyer, verdict: text.end.gotShares(shares), detail: text.end.gotSharesText(paid, fee, rest), tone: "plain" },
+          ? { ...buyer, verdict: text.end.frozenShares(shares), detail: text.end.frozenSharesText(paid, fee, rest) + closer, tone: "cold" }
+          : { ...buyer, verdict: text.end.gotShares(shares), detail: text.end.gotSharesText(paid, fee, rest) + closer, tone: "plain" },
     ],
   };
 }
@@ -612,23 +616,31 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
   }
 
   const collect = toCollect(loan);
-  const paid = loan.paid ?? loan.loan;
+  const paid = (loan.paid ?? loan.loan) + loan.closerFee;
   const lost = role === "backer" && taken && loan.ending === "paid-by-cash" && paid > loan.fee;
   const waitsForShares =
     frozen && ((role === "borrower" && loan.borrowerShares > 0n) || (role === "backer" && loan.backerShares > 0n));
+  // A paid buyer contract collects only what its loan holds, so the deposit comes out of the pool first.
+  const release = role === "backer" && loan.quote !== null && loan.inPool > 0n;
   const main: Button | null =
     role === "borrower" && loan.borrowerShares > 0n && !frozen && !taken
       ? { action: "collectShares", label: text.act.collectShares }
-      : role === "backer" && collect
-        ? { action: "collectBacking", label: text.loan.collectCash(collect) }
-        : waitsForShares
-          ? lift
-          : null;
+      : release
+        ? { action: "release", label: text.loan.release(dollars(loan.inPool)) }
+        : role === "backer" && collect
+          ? { action: "collectBacking", label: text.loan.collectCash(collect) }
+          : waitsForShares
+            ? lift
+            : null;
+  const said = [
+    ...(lost ? [text.loan.backerLostText] : []),
+    ...(release ? [text.loan.inPoolText(dollars(loan.inPool))] : []),
+  ];
   return {
     ...base,
     title: lost ? text.loan.backerLost(money(paid - loan.fee)) : end!.heading,
     badge: lost ? { ...badge, tone: "plain" } : badge,
-    text: lost ? text.loan.backerLostText : null,
+    text: said.length > 0 ? said.join(" ") : null,
     main,
     second: waitsForShares && main?.action !== "unfreeze" ? lift : null,
     settled: main === null,
@@ -765,11 +777,12 @@ export function mapOf(loan: Loan, viewer: Viewer): LoanMap {
       lenders,
     };
   }
-  const rest = loan.reserve > paid ? loan.reserve - paid : 0n;
+  const spent = paid + loan.closerFee;
+  const rest = loan.reserve > spent ? loan.reserve - spent : 0n;
   return {
     cold: frozen,
     borrower: { who: borrower, line: words.kept(lent) },
-    buyer: { who: buyer, line: taken && paid > loan.fee ? words.lost(dollars(paid - loan.fee)) : words.earned(fee) },
+    buyer: { who: buyer, line: taken && spent > loan.fee ? words.lost(dollars(spent - loan.fee)) : words.earned(fee) },
     shares: taken
       ? held
       : frozen
