@@ -927,7 +927,7 @@ describe("reconciliation CLI collection pipeline", () => {
       ],
       value: nativeToScVal(ONE * 20n, { type: "i128" }),
     });
-    // The shape of the recorded testnet take-back c2331307ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦8fd8de.
+    // The shape of the recorded testnet take-back c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de.
     const takeBack = apiEvent({
       contractId: mocks.ids.gated,
       id: "0000000000000000006000-0000000000",

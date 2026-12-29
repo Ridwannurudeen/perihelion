@@ -3384,7 +3384,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
   lines.push("|---|---|---|---|---|---|");
   for (const decision of report.issuerDecisions) {
     lines.push(
-      `| \`${decision.id}\` | ${decision.topic} | ${decision.question} | ${decision.context} | ${decision.relatedLoans.map((id) => `\`${id}\``).join(", ") || "â€”"} | ${decision.relatedAddresses.map((id) => `\`${id}\``).join(", ") || "â€”"} |`,
+      `| \`${decision.id}\` | ${decision.topic} | ${decision.question} | ${decision.context} | ${decision.relatedLoans.map((id) => `\`${id}\``).join(", ") || "—"} | ${decision.relatedAddresses.map((id) => `\`${id}\``).join(", ") || "—"} |`,
     );
   }
   lines.push("");
@@ -3412,7 +3412,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
       (a, b) => a.point.ledger - b.point.ledger,
     )) {
       lines.push(
-        `| ${item.reason} | ${item.point.ledger} | ${item.point.closedAt ?? "unknown"} | ${formatAmount(item.quantity)} | \`${item.from}\` | \`${item.to}\` | ${item.txHash ? `\`${item.txHash}\`` : "â€”"} |`,
+        `| ${item.reason} | ${item.point.ledger} | ${item.point.closedAt ?? "unknown"} | ${formatAmount(item.quantity)} | \`${item.from}\` | \`${item.to}\` | ${item.txHash ? `\`${item.txHash}\`` : "—"} |`,
       );
     }
     lines.push("");
@@ -3445,7 +3445,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push("|---|---|---|---|---|---|---|---|---|---|---|");
     for (const item of report.market.redemptionHistory) {
       lines.push(
-        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger ?? "unknown"} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.requestToOutcomeDuration ? `${item.requestToOutcomeDuration.duration.ledgers ?? "unknown"} ledgers / ${item.requestToOutcomeDuration.duration.seconds ?? "unknown"} s` : "â€”"} | ${item.requestEvidence} |`,
+        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger ?? "unknown"} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.requestToOutcomeDuration ? `${item.requestToOutcomeDuration.duration.ledgers ?? "unknown"} ledgers / ${item.requestToOutcomeDuration.duration.seconds ?? "unknown"} s` : "—"} | ${item.requestEvidence} |`,
       );
     }
     lines.push("");
@@ -3482,7 +3482,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
       lines.push("| Exit ledger/time | Quantity | Recipient | Reason | Time in escrow | Tx |");
       lines.push("|---|---|---|---|---|---|");
       for (const exit of loan.escrowCustody.exits) {
-        lines.push(`| ${formatPoint(exit.point)} | ${formatAmount(exit.quantity)} | \`${exit.recipient}\` | ${exit.reason} | ${formatDuration(exit.heldInEscrow)} | ${exit.txHash ? `\`${exit.txHash}\`` : "â€”"} |`);
+        lines.push(`| ${formatPoint(exit.point)} | ${formatAmount(exit.quantity)} | \`${exit.recipient}\` | ${exit.reason} | ${formatDuration(exit.heldInEscrow)} | ${exit.txHash ? `\`${exit.txHash}\`` : "—"} |`);
       }
       lines.push("");
     }
@@ -3492,14 +3492,14 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push(`- Elapsed time since first observed inflow: ${formatDuration(loan.sharedCoverCustody.elapsedSinceFirstObservedInflow)}`);
     lines.push(`- ${loan.sharedCoverCustody.note}`, "");
     lines.push("#### Pending claims", "");
-    lines.push(`- Buyer claim: **${loan.pendingClaims.buyer.status}** â€” ${loan.pendingClaims.buyer.detail}`);
+    lines.push(`- Buyer claim: **${loan.pendingClaims.buyer.status}** — ${loan.pendingClaims.buyer.detail}`);
     lines.push(`  - GATED: ${formatAmount(loan.pendingClaims.buyer.gated)}; cash: ${formatAmount(loan.pendingClaims.buyer.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.buyer.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`);
-    lines.push(`- Borrower claim: **${loan.pendingClaims.borrower.status}** â€” ${loan.pendingClaims.borrower.detail}`);
+    lines.push(`- Borrower claim: **${loan.pendingClaims.borrower.status}** — ${loan.pendingClaims.borrower.detail}`);
     lines.push(`  - Stored entitlement: ${formatAmount(loan.pendingClaims.borrower.storedGatedEntitlement)}; withdrawable: ${formatAmount(loan.pendingClaims.borrower.gated)}; shortfall: ${formatAmount(loan.pendingClaims.borrower.gatedShortfall)}; cash: ${formatAmount(loan.pendingClaims.borrower.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.borrower.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`, "");
     lines.push("#### Final delivery", "");
-    lines.push(`- Status: **${loan.finalDelivery.status}** â€” ${loan.finalDelivery.summary}`);
+    lines.push(`- Status: **${loan.finalDelivery.status}** — ${loan.finalDelivery.summary}`);
     lines.push(`- Remaining GATED in escrow: ${formatAmount(loan.finalDelivery.remainingGatedInEscrow)}; pending GATED for buyer: ${formatAmount(loan.finalDelivery.pendingGatedForBuyer)}`);
     for (const record of loan.finalDelivery.records) {
       lines.push(`- ${record.kind}: ${formatAmount(record.quantity)} to \`${record.recipient}\` at ${formatPoint(record.point)}${record.txHash ? ` tx \`${record.txHash}\`` : ""}`);
@@ -3553,7 +3553,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
           claim.storedEntitlement !== null
             ? `, stored entitlement ${formatAmount(claim.storedEntitlement)}, shortfall ${formatAmount(claim.shortfall)}`
             : "";
-        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)}${noteText}${storedText} â€” ${claim.detail}`);
+        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)}${noteText}${storedText} — ${claim.detail}`);
       }
     }
     if (holder.finalDeliveries.length > 0) {
