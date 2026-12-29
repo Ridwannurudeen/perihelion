@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the minimal mainnet-state snapshot used by the USDY fork test.
 
-Reads only. Fetches three ledger entries from a Soroban RPC endpoint at the
+Reads only. Fetches four ledger entries from a Soroban RPC endpoint at the
 latest ledger:
 
   1. the instance entry of the Ondo USDY Stellar Asset Contract
@@ -134,18 +134,12 @@ def decode_entry_data(base64_xdr):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--ledger", type=int, default=0, help="optional fixed ledger; default latest")
     args = parser.parse_args()
 
     latest = rpc("getLatestLedger", {})
-    if args.ledger:
-        ledger = args.ledger
-        protocol_version = latest["protocolVersion"]
-        timestamp = int(latest["closeTime"])
-    else:
-        ledger = int(latest["sequence"])
-        protocol_version = int(latest["protocolVersion"])
-        timestamp = int(latest["closeTime"])
+    ledger = int(latest["sequence"])
+    protocol_version = int(latest["protocolVersion"])
+    timestamp = int(latest["closeTime"])
 
     keys = [
         instance_key(USDY_SAC),

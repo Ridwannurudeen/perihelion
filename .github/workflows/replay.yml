@@ -24,3 +24,6 @@ jobs:
         run: bash replay/run.sh
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/replay/target
+
+      - name: Fail if the replay output differs from the committed docs/replay.json
+        run: git diff --exit-code -- docs/replay.json
