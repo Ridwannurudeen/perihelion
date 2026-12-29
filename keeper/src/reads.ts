@@ -426,6 +426,14 @@ export function readSacAuthorized(
   return readSacResult(() => client.authorized({ id: holder }), observe);
 }
 
+/**
+ * Whether a failed Stellar Asset Contract read is its TrustlineMissingError
+ * (contract error 13): the account has no trustline for the asset.
+ */
+export function isTrustlineMissing(error: string | null): boolean {
+  return error !== null && error.includes("Error(Contract, #13)");
+}
+
 export function chunks<T>(items: readonly T[], size: number): T[][] {
   const result: T[][] = [];
   for (let index = 0; index < items.length; index += size) {
@@ -468,6 +476,21 @@ export interface EventFetchResult {
   complete: boolean;
 }
 
+const RETENTION_RANGE = /startLedger must be within the ledger range: (\d+) - (\d+)/;
+
+/**
+ * The RPC's oldest kept ledger when it refused a start ledger it no longer
+ * keeps, or null for any other error. The RPC keeps a moving window, so the
+ * oldest ledger read at the start of a long collection can drop out of it.
+ */
+function retentionStart(error: unknown): number | null {
+  if (typeof error !== "object" || error === null || !("message" in error)) return null;
+  const { message } = error;
+  if (typeof message !== "string") return null;
+  const match = RETENTION_RANGE.exec(message);
+  return match?.[1] ? Number(match[1]) : null;
+}
+
 /**
  * Traverse contract events across [fromLedger, toLedger] using bounded
  * [startLedger, endLedger) windows. Stellar RPC treats endLedger as exclusive
@@ -490,6 +513,7 @@ export async function fetchEventRange(
     return { events, warnings, complete: true };
   }
   const seen = new Set<string>();
+  let from = fromLedger;
   let windowStart = fromLedger;
   let complete = true;
   while (windowStart <= toLedger) {
@@ -501,18 +525,27 @@ export async function fetchEventRange(
     let reachedWindowEnd = false;
     let lagExhausted = false;
     let lastObservedLatest: number | null = null;
+    let retained: number | null = null;
     for (;;) {
       let cursor: string | undefined;
       let terminalLag = false;
       for (let page = 0; page < MAX_EVENT_PAGES_PER_WINDOW; page += 1) {
-        const response = cursor
-          ? await server.getEvents({ filters: [...filters], cursor, limit: EVENT_PAGE_LIMIT })
-          : await server.getEvents({
-              filters: [...filters],
-              startLedger: scanStart,
-              endLedger: endExclusive,
-              limit: EVENT_PAGE_LIMIT,
-            });
+        let response: Api.GetEventsResponse;
+        try {
+          response = cursor
+            ? await server.getEvents({ filters: [...filters], cursor, limit: EVENT_PAGE_LIMIT })
+            : await server.getEvents({
+                filters: [...filters],
+                startLedger: scanStart,
+                endLedger: endExclusive,
+                limit: EVENT_PAGE_LIMIT,
+              });
+        } catch (error) {
+          const oldest = cursor ? null : retentionStart(error);
+          if (oldest === null || oldest <= scanStart || oldest > toLedger) throw error;
+          retained = oldest;
+          break;
+        }
         if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
         let beyondWindow = false;
         for (const event of response.events) {
@@ -520,7 +553,7 @@ export async function fetchEventRange(
             beyondWindow = true;
             break;
           }
-          if (event.ledger < fromLedger || event.ledger > toLedger) continue;
+          if (event.ledger < from || event.ledger > toLedger) continue;
           if (!seen.has(event.id)) {
             seen.add(event.id);
             events.push(event);
@@ -550,6 +583,7 @@ export async function fetchEventRange(
         if (!nextCursor || nextCursor === cursor) break;
         cursor = nextCursor;
       }
+      if (retained !== null) break;
       if (reachedWindowEnd) break;
       if (!terminalLag) break;
       if (lagRetries >= MAX_EVENT_LAG_RETRIES) {
@@ -562,6 +596,14 @@ export async function fetchEventRange(
         lagExhausted = true;
         break;
       }
+    }
+    if (retained !== null) {
+      warnings.push(
+        `RPC event retention starts at ledger ${retained}, after the requested ledger ${from}, for ${label}; events before that ledger may be unavailable`,
+      );
+      from = retained;
+      windowStart = retained;
+      continue;
     }
     if (!reachedWindowEnd) {
       complete = false;

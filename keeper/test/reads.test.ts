@@ -309,4 +309,38 @@ describe("shared read primitives", () => {
     expect(result.events).toEqual([]);
     expect(calls).toHaveLength(1);
   });
+
+  it("starts again at the RPC's oldest ledger when retention passed the requested start", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        if (request.startLedger !== undefined && request.startLedger < 40) {
+          throw { code: -32600, message: "startLedger must be within the ledger range: 40 - 100" };
+        }
+        return response([event(50, "50-0")], cursorFor(100), 100);
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(true);
+    expect(result.events.map((entry) => entry.id)).toEqual(["50-0"]);
+    expect(result.warnings).toEqual([
+      `RPC event retention starts at ledger 40, after the requested ledger 1, for ${COVER}; events before that ledger may be unavailable`,
+    ]);
+    expect(calls.map((call) => [call.startLedger, call.endLedger])).toEqual([
+      [1, 101],
+      [40, 101],
+    ]);
+  });
+
+  it("still throws other RPC errors from an event request", async () => {
+    const server = {
+      getEvents: vi.fn(async () => {
+        throw { code: -32600, message: "filter is not valid" };
+      }),
+    } as unknown as Server;
+    await expect(fetchEventRange(server, FILTERS, 1, 100, COVER)).rejects.toMatchObject({
+      message: "filter is not valid",
+    });
+  });
 });

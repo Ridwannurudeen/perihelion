@@ -9,7 +9,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
-import { Address, Contract, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, scValToNative, StrKey, xdr } from "@stellar/stellar-sdk";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { Client as CoverClient } from "./contracts/cover.js";
 import { Client as EscrowClient } from "./contracts/covered-escrow.js";
@@ -32,6 +32,7 @@ import {
   fetchEventRange,
   isHolderAddress,
   isSimulationError,
+  isTrustlineMissing,
   keyId,
   poolPositionAmounts,
   readAuctionBlock,
@@ -167,8 +168,13 @@ export interface CollectionLedgers {
   endLedger: number;
 }
 
+/**
+ * A token movement out of or between accounts. A `clawback` is the issuer
+ * taking tokens back from `from`; its `to` is the issuer named in the event's
+ * asset topic, or the token contract when the topic names no issuer.
+ */
 export interface TokenTransferEvent {
-  kind: "transfer";
+  kind: "transfer" | "clawback";
   event: EventEnvelope;
   token: string;
   from: string;
@@ -228,6 +234,8 @@ export interface RawHolderRead {
   sources: HolderSource[];
   gatedBalance: ReadResult<bigint>;
   gatedAuthorized: ReadResult<boolean>;
+  /** True when the account has no GATED trustline, so holds none and cannot be authorized. */
+  gatedTrustlineMissing?: boolean;
   noteBalance: ReadResult<bigint>;
   noteRegistered: boolean | null;
   noteRegisteredError: string | null;
@@ -289,8 +297,13 @@ export interface DepositView {
 export interface ExitView {
   quantity: bigint;
   recipient: string;
-  destination: "buyer" | "borrower" | "cover" | "other";
-  reason: "buyer_claim_delivery" | "borrower_return" | "orphan_pooling" | "other";
+  destination: "buyer" | "borrower" | "cover" | "issuer" | "other";
+  reason:
+    | "buyer_claim_delivery"
+    | "borrower_return"
+    | "orphan_pooling"
+    | "issuer_take_back"
+    | "other";
   point: ChainPoint;
   txHash: string | null;
   heldInEscrow: TimeSpanView | null;
@@ -359,6 +372,7 @@ export interface LoanFinalDelivery {
     | "delivered"
     | "returned_to_borrower"
     | "moved_to_shared_pool"
+    | "taken_back_by_issuer"
     | "cancelled";
   summary: string;
   records: DeliveryRecord[];
@@ -804,6 +818,39 @@ export function decodeTokenTransferEvent(
   return { kind: "transfer", event: raw, token, from, to, amount };
 }
 
+/**
+ * Decode a Stellar Asset Contract `clawback` event: topics
+ * `["clawback", from, "CODE:ISSUER"]` and an i128 amount. The tokens leave
+ * `from` and are burned; the report books them to the issuer.
+ */
+export function decodeTokenClawbackEvent(
+  raw: EventEnvelope,
+  token: string,
+): TokenTransferEvent | null {
+  if (raw.contractId !== token) return null;
+  if (topicName(raw.topic[0]) !== "clawback") return null;
+  const from = topicAddress(raw.topic[1]);
+  if (from === null) {
+    throw new Error(`token clawback event on ${token} has an unexpected address topic`);
+  }
+  const asset = raw.topic[2] ? scValToNative(raw.topic[2]) : null;
+  const issuer = typeof asset === "string" ? asset.slice(asset.indexOf(":") + 1) : null;
+  const to = isHolderAddress(issuer) ? issuer : token;
+  const amount = transferAmountValue(raw.value, token);
+  if (amount < 0n) {
+    throw new Error(`token clawback event on ${token} has a negative amount`);
+  }
+  if (amount === 0n) return null;
+  return { kind: "clawback", event: raw, token, from, to, amount };
+}
+
+function decodeTokenMovementEvent(
+  raw: EventEnvelope,
+  token: string,
+): TokenTransferEvent | null {
+  return decodeTokenTransferEvent(raw, token) ?? decodeTokenClawbackEvent(raw, token);
+}
+
 export function fromApiEvent(event: Api.EventResponse): EventEnvelope {
   return {
     id: event.id,
@@ -883,6 +930,33 @@ function storageLedgerKey(contractId: string, key: xdr.ScVal): xdr.LedgerKey {
       key,
       durability: xdr.ContractDataDurability.persistent(),
     }),
+  );
+}
+
+/**
+ * Stop before any contract call when a deployment names a contract that has
+ * no instance on the ledger. Simulating a call to it fails only with
+ * `HostError: Error(Storage, MissingValue)`, which does not say which
+ * contract is missing.
+ */
+async function requireContractsOnLedger(
+  server: Server,
+  contracts: ReadonlyArray<readonly [role: string, contractId: string]>,
+  network: string,
+  observe: LedgerObserver,
+): Promise<void> {
+  const keys = contracts.map(([, contractId]) =>
+    storageLedgerKey(contractId, xdr.ScVal.scvLedgerKeyContractInstance()),
+  );
+  const found = await readLedgerEntriesByKey(server, keys, observe);
+  const missing = contracts.filter((_, index) => {
+    const key = keys[index];
+    return key === undefined || !found.has(keyId(key));
+  });
+  if (missing.length === 0) return;
+  const names = missing.map(([role, contractId]) => `contracts.${role} ${contractId}`).join(" and ");
+  throw new Error(
+    `${names} ${missing.length === 1 ? "is" : "are"} not on the ledger of the ${network} network: never deployed there, or archived. Point --deployment at the record of a deployed covered market.`,
   );
 }
 
@@ -1057,6 +1131,15 @@ async function collectReconciliationOnce(
     throw new Error("RPC reported no latest ledger");
   }
   observe(health.latestLedger);
+  await requireContractsOnLedger(
+    server,
+    [
+      ["cover", params.cover],
+      ["pool", params.pool],
+    ],
+    params.network,
+    observe,
+  );
   const snapshot = pointFromClock(clock);
   const cutoffLedger = snapshot.ledger;
   const warnings: string[] = [];
@@ -1330,14 +1413,14 @@ async function collectReconciliationOnce(
   const gatedTransfers: TokenTransferEvent[] = [];
   for (const raw of gatedEvents.events) {
     isolate("GATED transfer", raw, () => {
-      const decoded = decodeTokenTransferEvent(raw, params.gated);
+      const decoded = decodeTokenMovementEvent(raw, params.gated);
       if (decoded) gatedTransfers.push(decoded);
     });
   }
   const cashTransfers: TokenTransferEvent[] = [];
   for (const raw of cashEvents.events) {
     isolate("cash transfer", raw, () => {
-      const decoded = decodeTokenTransferEvent(raw, cash);
+      const decoded = decodeTokenMovementEvent(raw, cash);
       if (decoded) cashTransfers.push(decoded);
     });
   }
@@ -1358,6 +1441,8 @@ async function collectReconciliationOnce(
   }
   for (const coverEvent of coverEvents) addSource(coverEvent.holder, "cover_event");
   for (const transfer of gatedTransfers) {
+    // A take-back moves shares to the issuer, which is not a holder.
+    if (transfer.kind === "clawback") continue;
     if (transfer.from === params.cover || escrowIdSet.has(transfer.from)) {
       addSource(transfer.to, "gated_counterparty");
     }
@@ -1446,11 +1531,18 @@ async function collectReconciliationOnce(
       value: null,
       error: "NOTE registration was not read",
     };
+    // An account with no GATED trustline holds none and cannot be authorized:
+    // a fact, not a failed read.
+    const noTrustline =
+      StrKey.isValidEd25519PublicKey(address) &&
+      isTrustlineMissing(gatedBalance.error) &&
+      isTrustlineMissing(gatedAuthorized.error);
     rawHolders.push({
       address,
       sources: [...(sources.get(address) ?? [])],
-      gatedBalance,
-      gatedAuthorized,
+      gatedBalance: noTrustline ? { value: 0n, error: null } : gatedBalance,
+      gatedAuthorized: noTrustline ? { value: false, error: null } : gatedAuthorized,
+      ...(noTrustline ? { gatedTrustlineMissing: true } : {}),
       noteBalance,
       noteRegistered: registeredResult.value,
       noteRegisteredError: registeredResult.error,
@@ -2022,7 +2114,10 @@ function buildLoan(
       const exitPoint = pointFromEvent(transfer.event);
       let destination: ExitView["destination"];
       let reason: ExitView["reason"];
-      if (transfer.to === loan.buyer) {
+      if (transfer.kind === "clawback") {
+        destination = "issuer";
+        reason = "issuer_take_back";
+      } else if (transfer.to === loan.buyer) {
         destination = "buyer";
         reason = "buyer_claim_delivery";
       } else if (transfer.to === loan.borrower) {
@@ -2214,6 +2309,12 @@ function buildLoan(
     } else if (exits.some((exit) => exit.destination === "borrower")) {
       deliveryStatus = "returned_to_borrower";
       deliverySummary = "Collateral was returned to the borrower on repayment.";
+    } else if (sharedTotal === 0n && exits.some((exit) => exit.destination === "issuer")) {
+      const takenBack = exits
+        .filter((exit) => exit.destination === "issuer")
+        .reduce((total, exit) => total + exit.quantity, 0n);
+      deliveryStatus = "taken_back_by_issuer";
+      deliverySummary = `The issuer took back ${takenBack.toString()} GATED stroops from the escrow; no collateral was delivered.`;
     } else if (sharedTotal > 0n) {
       deliveryStatus = "moved_to_shared_pool";
       deliverySummary = `Collateral backing ${sharedTotal.toString()} GATED stroops moved to the cover shared pool.`;
@@ -2894,6 +2995,11 @@ export function buildReconciliationReport(
   }
   for (const rawHolder of data.holders) {
     const address = rawHolder.address;
+    if (rawHolder.gatedTrustlineMissing) {
+      notes.push(
+        `holder ${address} has no GATED trustline, so it holds no GATED and is not authorized on GATED.`,
+      );
+    }
     if (rawHolder.gatedBalance.value === null) {
       missingEvidence.push(
         `holder ${address} GATED balance read failed: ${rawHolder.gatedBalance.error}`,
@@ -3278,7 +3384,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
   lines.push("|---|---|---|---|---|---|");
   for (const decision of report.issuerDecisions) {
     lines.push(
-      `| \`${decision.id}\` | ${decision.topic} | ${decision.question} | ${decision.context} | ${decision.relatedLoans.map((id) => `\`${id}\``).join(", ") || "—"} | ${decision.relatedAddresses.map((id) => `\`${id}\``).join(", ") || "—"} |`,
+      `| \`${decision.id}\` | ${decision.topic} | ${decision.question} | ${decision.context} | ${decision.relatedLoans.map((id) => `\`${id}\``).join(", ") || "â€”"} | ${decision.relatedAddresses.map((id) => `\`${id}\``).join(", ") || "â€”"} |`,
     );
   }
   lines.push("");
@@ -3306,7 +3412,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
       (a, b) => a.point.ledger - b.point.ledger,
     )) {
       lines.push(
-        `| ${item.reason} | ${item.point.ledger} | ${item.point.closedAt ?? "unknown"} | ${formatAmount(item.quantity)} | \`${item.from}\` | \`${item.to}\` | ${item.txHash ? `\`${item.txHash}\`` : "—"} |`,
+        `| ${item.reason} | ${item.point.ledger} | ${item.point.closedAt ?? "unknown"} | ${formatAmount(item.quantity)} | \`${item.from}\` | \`${item.to}\` | ${item.txHash ? `\`${item.txHash}\`` : "â€”"} |`,
       );
     }
     lines.push("");
@@ -3339,7 +3445,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push("|---|---|---|---|---|---|---|---|---|---|---|");
     for (const item of report.market.redemptionHistory) {
       lines.push(
-        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger ?? "unknown"} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.requestToOutcomeDuration ? `${item.requestToOutcomeDuration.duration.ledgers ?? "unknown"} ledgers / ${item.requestToOutcomeDuration.duration.seconds ?? "unknown"} s` : "—"} | ${item.requestEvidence} |`,
+        `| \`${item.holder}\` | ${item.status} | ${formatAmount(item.amount)} | ${formatAmount(item.minPayout)} | ${item.readyLedger ?? "unknown"} | ${formatAmount(item.payout)} | ${formatPoint(item.requestPoint)} | ${formatPoint(item.completedPoint)} | ${formatPoint(item.cancelledPoint)} | ${item.requestToOutcomeDuration ? `${item.requestToOutcomeDuration.duration.ledgers ?? "unknown"} ledgers / ${item.requestToOutcomeDuration.duration.seconds ?? "unknown"} s` : "â€”"} | ${item.requestEvidence} |`,
       );
     }
     lines.push("");
@@ -3376,7 +3482,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
       lines.push("| Exit ledger/time | Quantity | Recipient | Reason | Time in escrow | Tx |");
       lines.push("|---|---|---|---|---|---|");
       for (const exit of loan.escrowCustody.exits) {
-        lines.push(`| ${formatPoint(exit.point)} | ${formatAmount(exit.quantity)} | \`${exit.recipient}\` | ${exit.reason} | ${formatDuration(exit.heldInEscrow)} | ${exit.txHash ? `\`${exit.txHash}\`` : "—"} |`);
+        lines.push(`| ${formatPoint(exit.point)} | ${formatAmount(exit.quantity)} | \`${exit.recipient}\` | ${exit.reason} | ${formatDuration(exit.heldInEscrow)} | ${exit.txHash ? `\`${exit.txHash}\`` : "â€”"} |`);
       }
       lines.push("");
     }
@@ -3386,14 +3492,14 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
     lines.push(`- Elapsed time since first observed inflow: ${formatDuration(loan.sharedCoverCustody.elapsedSinceFirstObservedInflow)}`);
     lines.push(`- ${loan.sharedCoverCustody.note}`, "");
     lines.push("#### Pending claims", "");
-    lines.push(`- Buyer claim: **${loan.pendingClaims.buyer.status}** — ${loan.pendingClaims.buyer.detail}`);
+    lines.push(`- Buyer claim: **${loan.pendingClaims.buyer.status}** â€” ${loan.pendingClaims.buyer.detail}`);
     lines.push(`  - GATED: ${formatAmount(loan.pendingClaims.buyer.gated)}; cash: ${formatAmount(loan.pendingClaims.buyer.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.buyer.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`);
-    lines.push(`- Borrower claim: **${loan.pendingClaims.borrower.status}** — ${loan.pendingClaims.borrower.detail}`);
+    lines.push(`- Borrower claim: **${loan.pendingClaims.borrower.status}** â€” ${loan.pendingClaims.borrower.detail}`);
     lines.push(`  - Stored entitlement: ${formatAmount(loan.pendingClaims.borrower.storedGatedEntitlement)}; withdrawable: ${formatAmount(loan.pendingClaims.borrower.gated)}; shortfall: ${formatAmount(loan.pendingClaims.borrower.gatedShortfall)}; cash: ${formatAmount(loan.pendingClaims.borrower.cash)}`);
     lines.push(`  - Events: ${loan.pendingClaims.borrower.events.map((event) => `${event.kind}@${event.point.ledger}:${event.amount.toString()}`).join(", ") || "none"}`, "");
     lines.push("#### Final delivery", "");
-    lines.push(`- Status: **${loan.finalDelivery.status}** — ${loan.finalDelivery.summary}`);
+    lines.push(`- Status: **${loan.finalDelivery.status}** â€” ${loan.finalDelivery.summary}`);
     lines.push(`- Remaining GATED in escrow: ${formatAmount(loan.finalDelivery.remainingGatedInEscrow)}; pending GATED for buyer: ${formatAmount(loan.finalDelivery.pendingGatedForBuyer)}`);
     for (const record of loan.finalDelivery.records) {
       lines.push(`- ${record.kind}: ${formatAmount(record.quantity)} to \`${record.recipient}\` at ${formatPoint(record.point)}${record.txHash ? ` tx \`${record.txHash}\`` : ""}`);
@@ -3447,7 +3553,7 @@ export function renderReconciliationMarkdown(report: ReconciliationReport): stri
           claim.storedEntitlement !== null
             ? `, stored entitlement ${formatAmount(claim.storedEntitlement)}, shortfall ${formatAmount(claim.shortfall)}`
             : "";
-        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)}${noteText}${storedText} — ${claim.detail}`);
+        lines.push(`  - ${claim.kind}${claim.escrow ? ` (escrow \`${claim.escrow}\`)` : ""}: ${claim.status}, asset \`${claim.asset}\`, amount ${formatAmount(claim.amount)}${noteText}${storedText} â€” ${claim.detail}`);
       }
     }
     if (holder.finalDeliveries.length > 0) {

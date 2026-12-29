@@ -484,9 +484,22 @@ most five (the protocol limit) and keep only events with
 `inSuccessfulContractCall !== false`. Decoded event kinds are `redeem_requested`,
 `redeem_completed` and `redeem_cancelled` on the cover; `gated_held`,
 `cash_held`, `borrower_gated_held` and `gated_withdrawn` on escrows; and
-`transfer` on GATED and the cash token. Malformed events are isolated into
+`transfer` and `clawback` on GATED and the cash token. A `clawback` from an
+escrow is the issuer taking the shares back: the report books it as an exit
+with destination `issuer` and reason `issuer_take_back`, and a loan whose
+shares were all taken back ends with delivery status `taken_back_by_issuer`.
+Malformed events are isolated into
 warnings and missing evidence instead of failing the run. RPC provider
 credentials are stripped: `rpcUrl` is written as its origin only.
+
+Before any contract call the collection checks that the deployment's cover and
+pool exist on the ledger, and stops with the missing contract's name if not
+(for example `deployments/testnet.json`, whose cover was predicted for the
+older pool but never deployed). If the RPC's event retention moves past the
+requested start ledger during a long collection, the event read starts again
+at the RPC's oldest ledger and adds an `RPC event retention starts` warning.
+A holder account with no GATED trustline is read as holding no GATED and not
+authorized, with a coverage note, instead of as a failed read.
 
 ### Output formats
 
