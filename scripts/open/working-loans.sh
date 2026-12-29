@@ -26,9 +26,10 @@
 #                 on a local network.
 #
 # The state and the journal are those of the market's deployment. The accounts
-# are perihelion-working-2-borrower, -buyer and -closer (perihelion-working-2-local-*
+# are perihelion-working-3-borrower, -buyer and -closer (perihelion-working-3-local-*
 # on a local network), funded by the test faucet. The record goes to
-# deployments/working-loans.json, or next to a local market's state.
+# deployments/working-3-loans.json, or next to a local market's state. The loans
+# of the second deployment stay in deployments/working-loans.json.
 set -euo pipefail
 
 export MARKET=working
@@ -52,7 +53,7 @@ BORROWER=$KEY_PREFIX-borrower
 BUYER=$KEY_PREFIX-buyer
 CLOSER=$KEY_PREFIX-closer
 if [ "$NETWORK" = testnet ]; then
-  hold_b=3600 LOANS_RECORD=${WORKING_LOANS_OUT:-$OPEN_ROOT/deployments/working-loans.json}
+  hold_b=3600 LOANS_RECORD=${WORKING_LOANS_OUT:-$OPEN_ROOT/deployments/$RECORD_NAME-loans.json}
 else
   hold_b=120 LOANS_RECORD=${WORKING_LOANS_OUT:-$OPEN_STATE/working-loans.json}
 fi

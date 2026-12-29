@@ -45,13 +45,16 @@ ESCROW_WASM_FILE=""
 # The keys and the state directory are named after KEY_NAME.
 KEY_NAME=$MARKET
 if [ "$MARKET" = working ]; then
-  RECORD_NAME=working
   LOCAL_PORT_DEFAULT=8074
   ESCROW_WASM_FILE=$OPEN_ROOT/gates/testdata/working_escrow.wasm
-  # The first deployment, keys perihelion-working-*, runs an earlier escrow that
-  # paid the closer's fee in a way that could refuse the closing. It is kept as it
-  # is, and this is the second one.
-  KEY_NAME=working-2
+  # The first deployment, keys perihelion-working-*, runs an escrow that paid the
+  # closer's fee in a way that could refuse the closing. The second, keys
+  # perihelion-working-2-* and records deployments/working.json and
+  # working-loans.json, runs one whose closer's fee could take cash the buyer's
+  # cap protects. Both are kept as they are, and this is the third, recorded in
+  # deployments/working-3.json and working-3-loans.json.
+  KEY_NAME=working-3
+  RECORD_NAME=working-3
 fi
 
 if [ "$NETWORK" = testnet ]; then
