@@ -134,7 +134,7 @@ export default function Market({
           <a href="https://www.redstone.finance/research/next-phase-rwa-stellar-2026/">
             RedStone&apos;s report of October 2026
           </a>
-          , the co-founder and CEO of Templar, which lends on Stellar, says that
+          , the co-founder and CEO of a lending protocol on Stellar says that
           gated fund tokens would need “approved liquidators” and an assured
           way to redeem before it could responsibly lend against them. The
           quote is in a picture in the report.
@@ -153,13 +153,13 @@ export default function Market({
           fund, or loses if the shares are taken back. We guarantee nobody a
           redemption.
         </p>
-        <h3>A risk reviewer for Aave: commitments, not indications</h3>
+        <h3>A risk reviewer for another lending protocol: commitments, not indications</h3>
         <p>
-          <strong>They said.</strong> On 15 September 2026 LlamaRisk{" "}
+          <strong>They said.</strong> On 15 September 2026 a risk reviewer{" "}
           <a href="https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500">
             reviewed a tokenized bond fund
           </a>{" "}
-          for Aave Horizon. It noted that three firms had only indicated how much
+          for another lending protocol&apos;s real-world-asset market. It noted that three firms had only indicated how much
           they could buy in a liquidation, with no committed facility or agreed
           response time. It wants
           those terms confirmed before the fund goes live, and the issuer is
@@ -430,19 +430,19 @@ export default function Market({
         <h2>Credit already exists on Stellar</h2>
         <p>
           <a href="https://api.llama.fi/protocol/templar-lending">
-            Templar Lending
+            Another lending protocol
           </a>{" "}
           had about $9.5M borrowed on Stellar on 19 December. Its
           markets include deJAAA and deJTRSY.{" "}
           <a href="https://stellar.org/press/centrifuge-brings-derwa-to-stellar-launching-with-usd20m-into-dejtrsy-and-dejaaa">
-            Centrifuge’s launch announcement
+            The launch announcement of the platform behind those tokens
           </a>{" "}
           also names Blend. We couldn’t verify the transfer restrictions on
           those two assets.
         </p>
         <p>
           <a href="https://stellar.org/press/stellar-development-foundation-makes-strategic-investment-in-ascend-to-accelerate-compliant-rwa-infrastructure-development">
-            Ascend received $1M
+            A regulated-asset firm received $1M
           </a>{" "}
           from the Stellar Development Foundation for its work on regulated
           assets. It uses restricted credit vaults built on a token standard

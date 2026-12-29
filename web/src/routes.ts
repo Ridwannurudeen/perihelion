@@ -43,13 +43,13 @@ export const routes = {
   "/": [
     "Home",
     "Covered loans on Stellar testnet",
-    "If the shares freeze, locked cash repays the lender. Before a loan against fund shares opens, a buyer locks at least the loan amount in cash. Stellar testnet, test money.",
+    "The issuer can take the shares back, and the lender is still paid. Before a loan against fund shares opens, a buyer locks at least the loan amount in cash, and that cash repays the lender. Stellar testnet, test money.",
   ],
   ...pages,
   "/app": [
     "Borrow",
-    "Try a loan that survives a freeze",
-    "Borrow test dollars against test fund shares on Stellar testnet, freeze the shares, and watch the locked cash pay the lenders. No wallet needed.",
+    "Try a loan that survives a take-back",
+    "Borrow test dollars against test fund shares on Stellar testnet, take the shares back as the issuer, and watch the locked cash pay the lenders. No wallet needed.",
   ],
 } as const;
 

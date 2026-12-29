@@ -71,7 +71,7 @@ it("opens the borrow page at /app and the console at every older address", () =>
     "/app#role-console",
   ])
     expect(consoleAt(path), path).toBe(true);
-  expect(metadata("/app").title).toBe("Try a loan that survives a freeze · Perihelion");
+  expect(metadata("/app").title).toBe("Try a loan that survives a take-back · Perihelion");
   expect(metadata("/app").image).toBe("/share/app.png");
   expect(consoleMeta.title).toBe("Loan console · Perihelion");
 });

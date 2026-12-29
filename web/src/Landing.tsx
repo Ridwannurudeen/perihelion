@@ -203,13 +203,13 @@ const STEPS = [
   },
   {
     kind: "frozen",
-    text: "2. The fund company freezes or takes back the shares.",
-    labels: ["Frozen or gone", "Cash locked", "Lender owed"],
+    text: "2. The fund company takes the shares back, or freezes them.",
+    labels: ["Gone or frozen", "Cash locked", "Lender owed"],
   },
   {
     kind: "repaid",
-    text: "3. Loan due: locked cash repays the lender. Frozen: the buyer waits. Taken back: the buyer loses.",
-    labels: ["Frozen or gone", "Cash paid", "Lender repaid"],
+    text: "3. Locked cash repays the lender. Taken back: the buyer loses. Frozen: the buyer waits.",
+    labels: ["Gone or frozen", "Cash paid", "Lender repaid"],
   },
 ] as const;
 
@@ -258,7 +258,7 @@ function StepScene({ kind }: { kind: (typeof STEPS)[number]["kind"] }) {
 
 function Steps() {
   return (
-    <ol className="loan-steps" role="list" aria-label="How a loan is repaid when the shares freeze">
+    <ol className="loan-steps" role="list" aria-label="How a loan is repaid when the shares are taken back">
       {STEPS.map(({ kind, text, labels }) => (
         <li key={kind}>
           <p>{text}</p>
@@ -305,17 +305,15 @@ export default function Landing({
     <main id="content" tabIndex={-1}>
       <section className="intro">
         <div>
-          <h1>If the shares freeze, locked cash repays the lender.</h1>
+          <h1>The issuer can take the shares back, and the lender is still paid.</h1>
           <p className="intro-why">
-            A fund company (the issuer) can freeze its shares or take them back.
-            If the borrower then does not pay, the lender may have nothing to
-            sell.
+            A fund company (the issuer) can take its shares back or freeze
+            them, leaving a lender nothing to sell.
           </p>
           <p className="intro-lede">
-            Before a loan against fund shares opens, a buyer who wants those
-            shares at a discount locks at least the loan amount in cash. If the
-            fund company freezes the shares or takes them back, that cash can
-            repay the lender once the loan is due.
+            So before a loan opens, a buyer locks at least the loan amount in
+            USDC in that loan&apos;s own contract. That cash repays the lender;
+            after a take-back the buyer loses it.
           </p>
           <p className="intro-where">
             Stellar testnet, test money, our own accounts.
@@ -351,7 +349,7 @@ export default function Landing({
           {sandboxReady ? (
             <p className="intro-note">
               {practiceAppHere
-                ? "In the app: borrow, lend, back a loan or freeze the shares, with free test money. No sign-up."
+                ? "In the app: borrow, take the shares back as the issuer, and see the lenders paid. Four presses, free test money, no sign-up."
                 : "In the app: borrow test dollars, freeze the shares and see the lenders paid. No sign-up."}
             </p>
           ) : null}
@@ -371,7 +369,9 @@ export default function Landing({
           The lender is a pool on Blend, a lending protocol on Stellar, and the
           cash is USDC. The buyer is, for example, a dealer. The borrower can
           repay, or close the loan from the locked cash, at any time. Once the
-          loan is due or in liquidation, anyone can close it from that cash.
+          loan is due or in liquidation, anyone can close it from that cash; if
+          the cash does not cover the interest, whoever closes adds the rest.
+          A take-back from one loan leaves every other open loan alone.
         </p>
       </section>
 
@@ -381,42 +381,6 @@ export default function Landing({
         publicLoanCount={publicLoans}
         marketFile={marketFile}
       />
-
-      <section className="chapter compact" id="plain-blend">
-        <h2>What is different from plain Blend?</h2>
-        <div>
-          <p>
-            Plain Blend with the same cash locked can also be repaid in a
-            freeze. Ours differs in three ways, on Blend&apos;s unchanged code.
-          </p>
-          <dl className="deal">
-            <div>
-              <dt>Shares stay out</dt>
-              <dd>
-                The shares never enter the pool. Each loan&apos;s own contract
-                holds them.
-              </dd>
-            </div>
-            <div>
-              <dt>No pool approval</dt>
-              <dd>
-                The issuer approves our cover contract, each loan&apos;s contract
-                and anyone receiving shares, never the pool.
-              </dd>
-            </div>
-            <div>
-              <dt>Other loans left alone</dt>
-              <dd>
-                A take-back from one open loan leaves other open loans alone.
-                Bidders who won shares in liquidations do share losses.
-              </dd>
-            </div>
-          </dl>
-          <p>
-            <a href="/security#measured">What our tests measured</a>
-          </p>
-        </div>
-      </section>
 
       <section className="chapter compact" id="buyer">
         <h2>Why would a buyer lock cash?</h2>
@@ -496,6 +460,42 @@ export default function Landing({
             WTGX&apos;s issuer would approve each loan&apos;s own contract,
             never the lending pool. It has not joined.{" "}
             <a href="/market#holders">The scan and the market</a>
+          </p>
+        </div>
+      </section>
+
+      <section className="chapter compact" id="plain-blend">
+        <h2>What is different from plain Blend?</h2>
+        <div>
+          <p>
+            Plain Blend with the same cash locked can also be repaid in a
+            freeze. Ours differs in three ways, on Blend&apos;s unchanged code.
+          </p>
+          <dl className="deal">
+            <div>
+              <dt>Shares stay out</dt>
+              <dd>
+                The shares never enter the pool. Each loan&apos;s own contract
+                holds them.
+              </dd>
+            </div>
+            <div>
+              <dt>No pool approval</dt>
+              <dd>
+                The issuer approves our cover contract, each loan&apos;s contract
+                and anyone receiving shares, never the pool.
+              </dd>
+            </div>
+            <div>
+              <dt>Other loans left alone</dt>
+              <dd>
+                A take-back from one open loan leaves other open loans alone.
+                Bidders who won shares in liquidations do share losses.
+              </dd>
+            </div>
+          </dl>
+          <p>
+            <a href="/security#measured">What our tests measured</a>
           </p>
         </div>
       </section>

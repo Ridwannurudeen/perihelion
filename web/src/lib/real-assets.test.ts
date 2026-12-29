@@ -24,6 +24,15 @@ it("states the holder counts that the recorded scans hold", () => {
   expect(Math.round((100 * Number(spx.largestHolderBalance)) / Number(spx.sumOfTrustlineBalances))).toBe(82);
 });
 
+it("dates each holder count with the scan it comes from", () => {
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  for (const code of ["SPX", "CRDT", "WTGX", "BENJI"]) {
+    const file = asset(code).files.find((name) => name.startsWith("holder-scan"))!;
+    const [, year, month, day] = /(\d{4})-(\d{2})-(\d{2})\.json$/.exec(file)!;
+    expect(asset(code).holders).toContain(`${Number(day)} ${months[Number(month) - 1]} ${year}`);
+  }
+});
+
 it("states what the recorded check found for sales and issuer controls", () => {
   for (const one of read("exit-check-2026-12-27.json")) {
     const { controls, cashOut } = asset(one.assetCode);

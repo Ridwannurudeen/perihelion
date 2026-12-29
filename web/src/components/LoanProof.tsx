@@ -29,7 +29,7 @@ const ENDING_ORDER: readonly LoanEnding[] = [
 ];
 
 const LOCAL_LABEL = "Local test, not public testnet";
-const PROOF_TITLE = "The issuer froze the shares. The loan still closed.";
+const PROOF_TITLE = "The issuer took the shares back or froze them. Each loan still closed.";
 const LOCAL_TITLE = "A separate test account closed the frozen loan.";
 const LOCAL_TEXT = "It used cash the buyer locked before the loan began.";
 const LOCAL_TAKEN_TITLE =
@@ -165,11 +165,11 @@ function Pair({
       <div className="proof-columns proof-pair">
         <div className="proof-panel">
           <div className="eyebrow">{label}</div>
-          {frozen}
+          {taken}
         </div>
         <div className="proof-panel">
           <div className="eyebrow">{label}</div>
-          {taken}
+          {frozen}
         </div>
         <Limits />
       </div>
@@ -195,7 +195,7 @@ export function LoanProof({
     return (
       <Pair
         label="Stellar testnet"
-        summary={`On testnet our test issuer froze one loan's shares and took back another's. Both loans closed${
+        summary={`On testnet our test issuer took back one loan's shares and froze another's. Both loans closed${
           neighbour ? ", and a third open loan was untouched" : ""
         }.`}
         frozen={

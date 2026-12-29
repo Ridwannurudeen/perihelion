@@ -1,25 +1,24 @@
 # Perihelion
 
-**If the shares freeze, locked cash repays the lender.**
+**The issuer can take the shares back, and the lender is still paid.**
 
-Before a loan against tokenized fund shares opens, a discount buyer locks at least as much USDC as lent. If the issuer freezes or takes back the shares, that cash repays the lender once due; the buyer waits or loses it. The borrower can close from that cash any time; anyone once due or in liquidation. The lender is a Blend pool on Stellar, unchanged; shares never enter it. Plain Blend with the same cash locked can also repay in a freeze, but there the issuer must approve the pool and a take-back can hit another borrower ([what the tests show](#what-the-tests-show)).
+Before a loan against tokenized fund shares opens, a buyer who wants the shares at a discount locks at least as much USDC as is lent, in that loan's own contract. If the issuer then takes the shares back, that cash repays the lender, a Blend pool on Stellar with Blend's code unchanged. The borrower can close the loan from the cash at any time; anyone can once the loan is due or in liquidation, and whoever closes adds any interest the cash does not cover. The buyer loses the cash it locked, which is the risk its fee pays for, and every other open loan is untouched. A freeze ends the same way, except that the buyer gets the shares once the freeze is lifted. The shares never enter the pool.
 
-**Try it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". Lenders are paid while shares stay frozen; the borrower can also let the locked cash pay before due.
+**Press it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Take the shares back" and "Let the locked cash pay". The lenders are paid in full from the locked cash while the shares are gone. "Freeze the shares" sits under the take-back button. As the borrower you can let the locked cash pay before the due date; anyone else waits until it is due.
 
 **Judges: [the whole entry on one screen](docs/judges.md).**
 
+**On record, with separate accounts.** On 24 December 2026 our test issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) one loan's shares. Once it was due, an account with no part in the loan [closed it](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) with the cash [locked before the loan opened](https://stellar.expert/explorer/testnet/tx/66c1f718fa78c291870fe5aeaa77b8b1f9c7cf319fe5b513d50abc5fe9e3ea73), plus 0.0000066 USDC of interest: the lenders were repaid and the buyer lost its 17 USDC. The same issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) another loan's shares, and the same outside account [closed that one](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) from its [locked cash](https://stellar.expert/explorer/testnet/tx/e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f). If Stellar Expert says "not found", Horizon has [the take-back](https://horizon-testnet.stellar.org/transactions/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de), [its closing](https://horizon-testnet.stellar.org/transactions/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7), [the freeze](https://horizon-testnet.stellar.org/transactions/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) and [its closing](https://horizon-testnet.stellar.org/transactions/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c).
+
 | If the borrower does not pay and the issuer | Buyer pays only when it gets the shares | Buyer pays first: Perihelion |
 |---|---|---|
-| **freezes the shares** | The lender waits ([try it](https://perihelion.gudman.xyz/try)) | Lender paid from locked cash once due; buyer waits |
 | **takes the shares back** | The lender can lose | Lender paid from locked cash once due; buyer loses |
-
-**On record, with separate accounts.** Our issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares; another [closed it](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with cash only, [locked before the loan](https://stellar.expert/explorer/testnet/tx/e1c6b4d7703af546c60276b1fa0bf0339d653bda0b04e8ededda070f3128f45f). The same issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares; it [closed](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) at its buyer's loss. If Stellar Expert says "not found", Horizon has [the freeze](https://horizon-testnet.stellar.org/transactions/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) and [the closing](https://horizon-testnet.stellar.org/transactions/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c).
+| **freezes the shares** | The lender waits ([try it](https://perihelion.gudman.xyz/try)) | Lender paid from locked cash once due; buyer waits |
 
 <img src="docs/images/frozen-loan.png" width="680" alt="A frozen practice loan in the app: shares unsellable, locked test dollars pay, lenders owed 800">
 
 *The app after a freeze, offline local run; live, each step is a testnet transaction.*
-
-[Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Limits](#limits)
+[Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Compared with plain Blend](#compared-with-plain-blend) · [Limits](#limits)
 
 ## What you can do in the app
 
@@ -31,8 +30,8 @@ These are local tests. The 380-test suite runs against Blend's own contract file
 
 | What we claim | Contract function | Test that shows it |
 |---|---|---|
-| Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | [`settle`](contracts/covered-escrow/src/lib.rs#L678) | [`experiment_a_frozen_escrow_settlement_and_recovery`](gates/src/audit.rs#L451) |
 | Taken back: once due, an unrelated account closes the loan from the buyer's cash, and another borrower's open loan is untouched | [`settle`](contracts/covered-escrow/src/lib.rs#L678) | [`stranger_closes_taken_back_loan_when_due_and_other_open_loan_is_untouched`](gates/src/attacks.rs#L3944) |
+| Frozen: an unrelated account closes our loan, and the buyer's cash repays the whole debt | [`settle`](contracts/covered-escrow/src/lib.rs#L678) | [`experiment_a_frozen_escrow_settlement_and_recovery`](gates/src/audit.rs#L451) |
 | The buyer can cancel before the loan opens, but not after | [`cancel`](contracts/covered-escrow/src/lib.rs#L511) | [`buyer_can_cancel_funded_escrow`](gates/src/attacks.rs#L1789) |
 | Frozen: the same call fails on our comparison loan, which has the same cash locked but puts the shares themselves inside Blend | [`settle`](contracts/loan-escrow/src/lib.rs#L190) in `loan-escrow` | [`experiment_a_frozen_escrow_settlement_and_recovery`](gates/src/audit.rs#L451) |
 | A liquidator without the issuer's approval never gets the shares | [`check_transfer`](contracts/note/src/lib.rs#L171) in `note` | [`outsider_fill_cannot_take_note_or_gated`](gates/src/attacks.rs#L230) |
@@ -43,7 +42,7 @@ More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-
 
 Three need moments: a dealer with no inventory, a position too large to sell quickly, a holder who will not sell.
 
-**Lenders have said what stops them,** though not about us: Templar's head [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens, and LlamaRisk, reviewing a fund for Aave, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it.
+**Lenders have said what stops them,** though not about us: the head of a lending protocol on Stellar [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens, and a risk reviewer assessing a fund for another lending protocol [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it.
 
 **We expect the need to be largest where shares are slow to cash out.** We [checked six real assets](https://perihelion.gudman.xyz/market#assets), including SPX, VALTS and CRDT (two-day redemptions). **[WisdomTree's WTGX](docs/pilot.md) is the simplest first integration:** on 22 December 2026, 592 of 594 approved accounts could approve a loan with their key; none of 1,019 holding Franklin Templeton's BENJI could ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). It sells quickly, so the need there is narrow; its issuer must still approve each loan. None has joined; we have asked no holder.
 
@@ -97,6 +96,9 @@ make test     # everything; buyer-funded alone 10 to 20 minutes
 
 [All commands](docs/reference.md#commands).
 
+## Compared with plain Blend
+
+Plain Blend with the same cash locked can also repay in a freeze, so a freeze alone does not set covered loans apart. In plain Blend the issuer must approve the pool to hold the shares, and a take-back from the pool can fall on another borrower: in our test, whoever withdrew last got nothing, even after repaying in full. In a covered loan the issuer approves our `cover` contract and each loan's contract, never the pool, and a take-back reaches only that loan. [The tests](SECURITY.md#raw-shares-with-the-same-cash).
 ## Limits
 
 - **Testnet only, not production-ready.** Test assets, mock price, our accounts; no real issuer, buyer or lender has joined. No outside or human audit; AI review 19 December 2026, changed since. [Details](SECURITY.md).

@@ -2,9 +2,9 @@
 
 import type { FailureKind } from "./chain-types";
 
-export const HEADING = "Try a loan that survives a freeze";
+export const HEADING = "Try a loan that survives a take-back";
 export const LEAD =
-  "A fund company can freeze its shares or take them back. If the borrower then does not pay, the lenders may have nothing to sell. So before a loan opens, a buyer who wants the shares at a discount locks at least the loan amount in cash. That cash can repay the lenders once the loan is due, and the borrower can close the loan from it at any time.";
+  "A fund company can take its shares back or freeze them. Then the lenders may have nothing to sell. So before a loan opens, a buyer who wants the shares at a discount locks at least the loan amount in cash. That cash repays the lenders even when the shares are gone, and the borrower can close the loan from it at any time.";
 export const START = "Start with a free test account";
 export const START_NOTE = "No sign-up. You get 10,000 test dollars and 10,000 test fund shares.";
 export const USE_FREIGHTER = "Use my Varial (formerly Freighter) wallet";
@@ -146,8 +146,8 @@ export const outcomes = {
     `The locked cash pays the lenders. You keep the ${loan}, and the buyer gets your shares.`,
   defaultPlain:
     "The locked cash pays the lenders. You keep what you borrowed, and the buyer gets your shares.",
-  freeze: "The fund freezes the shares",
-  freezeText: "Nobody can sell them. The locked cash still pays the lenders. You can try this on your loan.",
+  freeze: "The fund takes the shares back, or freezes them",
+  freezeText: "The locked cash still pays the lenders. You can try either on your loan.",
 } as const;
 
 export const ask = {
@@ -291,10 +291,10 @@ export const map = {
 } as const;
 
 export const freeze = {
-  title: "What if the fund freezes these shares?",
-  text: "A fund can freeze its shares or take them back. Give that order on this loan and see who gets paid.",
+  title: "What if the fund takes these shares back?",
+  text: "A fund can take its shares back or freeze them. Give that order on this loan and see who gets paid.",
+  take: "Take the shares back",
   button: "Freeze the shares",
-  take: "Take the shares away instead",
   lift: "Lift the freeze",
   note: "You give the fund's order. Our contract carries it out, on this loan only.",
 } as const;
@@ -353,11 +353,18 @@ export const end = {
   closedEarly: "You closed this as the borrower, before it was due.",
   recorded: {
     before: "In this test one person can act as both borrower and issuer. On 24 December 2026 separate accounts of ours did it: one ",
-    froze: "froze a loan's shares",
     between: ", another ",
     closed: "closed it once it was due",
-    frozeTx: "326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50",
-    closedTx: "b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c",
+    frozen: {
+      order: "froze a loan's shares",
+      orderTx: "326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50",
+      closedTx: "b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c",
+    },
+    "taken-back": {
+      order: "took a loan's shares back",
+      orderTx: "c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de",
+      closedTx: "34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7",
+    },
   },
 } as const;
 
