@@ -1,0 +1,280 @@
+{
+  "title": "Clawbacks of tokenized fund and bond assets on Stellar mainnet, 29 November 2025 to 29 December 2026 (13 WisdomTree WTGX and 1 Nyala SPX)",
+  "asOf": "2026-12-29",
+  "window": {
+    "from": "2025-11-29T00:00:00Z",
+    "to": "2026-12-29T11:00:00Z"
+  },
+  "source": "Stellar mainnet Horizon (horizon.stellar.org) account operations and transactions, read-only, fetched 2026-12-29",
+  "method": "Stellar mainnet Horizon (horizon.stellar.org) account operations and transactions, read-only. Every operation with type clawback in the window on the issuer accounts below was listed and checked. Issuers scanned: WisdomTree WTGX (10,256 ops, 13 clawbacks), WisdomTree WTSY (519 ops, 0), WisdomTree CRDT (574 ops, 0), Franklin Templeton BENJI (393,078 ops, 0), Ondo USDY (67 ops, 0), Etherfuse CETES (1,830 ops, 0), Nyala SPX (190 ops, 1), Figure YLDS (187 ops, 0), USDM1 issuers GBF272NE (26 ops, 0) and GDQDI5YU (14 ops, 0), Circle USDC control (5,783 ops, 0, clawback flag off). The 14 events are 13 WTGX (a tokenized fund) and 1 SPX (a tokenized bond); counted strictly as funds there are 13. Soroban-native token contracts with their own permission managers (for example Spiko) do not use classic clawback operations and were not enumerated.",
+  "count": 14,
+  "events": [
+    {
+      "id": "spx-2026-04-02-3d9c5d5a",
+      "asset": "SPX",
+      "issuer": "GCYVGZHMNWII6F3JHBPERKFCRSPS7NOMKOCFXDP2QD62ZE3JKF3465FL",
+      "amount": "50.0000000",
+      "amountStroops": "500000000",
+      "date": "2026-04-02T13:22:16Z",
+      "timestamp": 1775136136,
+      "ledger": 61935014,
+      "txHash": "3d9c5d5afd4e37e58ff06c77eb3950e76cda62f07c7a20817157fffa7909eb54",
+      "from": "GDDUZLISVIM63X4ZJ5TPVEDCA3EOXM5JRUJGT5BVIOZFHVLP6E74GVOE",
+      "link": "https://stellar.expert/explorer/public/tx/3d9c5d5afd4e37e58ff06c77eb3950e76cda62f07c7a20817157fffa7909eb54",
+      "horizonLink": "https://horizon.stellar.org/transactions/3d9c5d5afd4e37e58ff06c77eb3950e76cda62f07c7a20817157fffa7909eb54",
+      "operationCount": 2,
+      "operations": [
+        "clawback",
+        "payment"
+      ],
+      "whatItMostLikelyWas": "Most likely a transfer/correction between holders routed through the issuer: 50 SPX is clawed back from one holder and paid to another holder in the same two-operation transaction, so the shares were not retired; not a redemption."
+    },
+    {
+      "id": "wtgx-2026-06-05-ef3828e9",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "11.0000000",
+      "amountStroops": "110000000",
+      "date": "2026-06-05T19:35:14Z",
+      "timestamp": 1780688114,
+      "ledger": 62896810,
+      "txHash": "ef3828e950a46005dde31a798adea68fce21255d87beec23819d86bc50de3617",
+      "from": "GCXVIWOEVTPTHVL6SQB7MR6CNKUXG3IZWSWACYLEQOCLZ3NUMLSQOP7Y",
+      "link": "https://stellar.expert/explorer/public/tx/ef3828e950a46005dde31a798adea68fce21255d87beec23819d86bc50de3617",
+      "horizonLink": "https://horizon.stellar.org/transactions/ef3828e950a46005dde31a798adea68fce21255d87beec23819d86bc50de3617",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; this holder account received a 499,990 WTGX purchase from the issuer in January 2026 and monthly issuer payments, and was clawed back most of its holding in two operations on 5 and 8 June 2026. Most likely an ordinary redemption (cash settled off-chain)."
+    },
+    {
+      "id": "wtgx-2026-06-08-bbc76edb",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "505736.9000000",
+      "amountStroops": "5057369000000",
+      "date": "2026-06-08T19:36:08Z",
+      "timestamp": 1780947368,
+      "ledger": 62941398,
+      "txHash": "bbc76edb7c97a04f6458ed1c64783411e11c0590b57d5880618bde92eb133a6a",
+      "from": "GCXVIWOEVTPTHVL6SQB7MR6CNKUXG3IZWSWACYLEQOCLZ3NUMLSQOP7Y",
+      "link": "https://stellar.expert/explorer/public/tx/bbc76edb7c97a04f6458ed1c64783411e11c0590b57d5880618bde92eb133a6a",
+      "horizonLink": "https://horizon.stellar.org/transactions/bbc76edb7c97a04f6458ed1c64783411e11c0590b57d5880618bde92eb133a6a",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; this holder account received a 499,990 WTGX purchase from the issuer in January 2026 and monthly issuer payments, and was clawed back most of its holding in two operations on 5 and 8 June 2026. Most likely an ordinary redemption (cash settled off-chain)."
+    },
+    {
+      "id": "wtgx-2026-08-28-105c58b3",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "5.0000000",
+      "amountStroops": "50000000",
+      "date": "2026-08-28T19:36:01Z",
+      "timestamp": 1787945761,
+      "ledger": 64167893,
+      "txHash": "105c58b31ec7823ffdfcf4dcce567931eb66baa4e15be0d1c91c9f9b2aab6b37",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/105c58b31ec7823ffdfcf4dcce567931eb66baa4e15be0d1c91c9f9b2aab6b37",
+      "horizonLink": "https://horizon.stellar.org/transactions/105c58b31ec7823ffdfcf4dcce567931eb66baa4e15be0d1c91c9f9b2aab6b37",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-08-31-8649c7e8",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "15100.0000000",
+      "amountStroops": "151000000000",
+      "date": "2026-08-31T19:35:30Z",
+      "timestamp": 1788204930,
+      "ledger": 64213400,
+      "txHash": "8649c7e86a805b677ae628be3c37d2cd4f1762cbf02ae2a002064b03a5b9d97c",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/8649c7e86a805b677ae628be3c37d2cd4f1762cbf02ae2a002064b03a5b9d97c",
+      "horizonLink": "https://horizon.stellar.org/transactions/8649c7e86a805b677ae628be3c37d2cd4f1762cbf02ae2a002064b03a5b9d97c",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-09-01-0e98d6ae",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "100000.0000000",
+      "amountStroops": "1000000000000",
+      "date": "2026-09-01T19:36:00Z",
+      "timestamp": 1788291360,
+      "ledger": 64228603,
+      "txHash": "0e98d6ae92c4fa1b425518a1c0c03dc7fdb9d809e70bae644d33584eac509874",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/0e98d6ae92c4fa1b425518a1c0c03dc7fdb9d809e70bae644d33584eac509874",
+      "horizonLink": "https://horizon.stellar.org/transactions/0e98d6ae92c4fa1b425518a1c0c03dc7fdb9d809e70bae644d33584eac509874",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-10-05-858ff6b1",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "51000.0000000",
+      "amountStroops": "510000000000",
+      "date": "2026-10-05T19:36:02Z",
+      "timestamp": 1791228962,
+      "ledger": 64788636,
+      "txHash": "858ff6b1cfb09f47df08e1ce6c1331e756635e922b7f3376133a2d648380cf77",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/858ff6b1cfb09f47df08e1ce6c1331e756635e922b7f3376133a2d648380cf77",
+      "horizonLink": "https://horizon.stellar.org/transactions/858ff6b1cfb09f47df08e1ce6c1331e756635e922b7f3376133a2d648380cf77",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-10-21-2161e52e",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "70000.0000000",
+      "amountStroops": "700000000000",
+      "date": "2026-10-21T19:35:53Z",
+      "timestamp": 1792611353,
+      "ledger": 65065114,
+      "txHash": "2161e52e45a17a5deedf11b4320d20e6cf734a039778ce1f7aa068762951fe4e",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/2161e52e45a17a5deedf11b4320d20e6cf734a039778ce1f7aa068762951fe4e",
+      "horizonLink": "https://horizon.stellar.org/transactions/2161e52e45a17a5deedf11b4320d20e6cf734a039778ce1f7aa068762951fe4e",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-11-06-9f9fd4a0",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "12000.0000000",
+      "amountStroops": "120000000000",
+      "date": "2026-11-06T20:35:42Z",
+      "timestamp": 1793997342,
+      "ledger": 65342260,
+      "txHash": "9f9fd4a01099b45dd8e95a599ddd4e564a0b9177037a9628fb92e4fcc227038f",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/9f9fd4a01099b45dd8e95a599ddd4e564a0b9177037a9628fb92e4fcc227038f",
+      "horizonLink": "https://horizon.stellar.org/transactions/9f9fd4a01099b45dd8e95a599ddd4e564a0b9177037a9628fb92e4fcc227038f",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-11-16-30e5ef2c",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "40000.0000000",
+      "amountStroops": "400000000000",
+      "date": "2026-11-16T20:36:17Z",
+      "timestamp": 1794861377,
+      "ledger": 65515067,
+      "txHash": "30e5ef2c08b92e4058faceb0a2b0824e942c8a8817ddc1ec4a4683de169298db",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/30e5ef2c08b92e4058faceb0a2b0824e942c8a8817ddc1ec4a4683de169298db",
+      "horizonLink": "https://horizon.stellar.org/transactions/30e5ef2c08b92e4058faceb0a2b0824e942c8a8817ddc1ec4a4683de169298db",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-11-18-796676a2",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "50000.0000000",
+      "amountStroops": "500000000000",
+      "date": "2026-11-18T20:35:23Z",
+      "timestamp": 1795034123,
+      "ledger": 65549616,
+      "txHash": "796676a23facdf32ede37bfb3435dd4be0da43548f592b486534edfcb1bf2a2f",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/796676a23facdf32ede37bfb3435dd4be0da43548f592b486534edfcb1bf2a2f",
+      "horizonLink": "https://horizon.stellar.org/transactions/796676a23facdf32ede37bfb3435dd4be0da43548f592b486534edfcb1bf2a2f",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-12-07-20c5893c",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "60000.0000000",
+      "amountStroops": "600000000000",
+      "date": "2026-12-07T20:36:26Z",
+      "timestamp": 1796675786,
+      "ledger": 65877423,
+      "txHash": "20c5893cdab77a2aa7f72639701861e686521af549c5344838cb049de7ec6007",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/20c5893cdab77a2aa7f72639701861e686521af549c5344838cb049de7ec6007",
+      "horizonLink": "https://horizon.stellar.org/transactions/20c5893cdab77a2aa7f72639701861e686521af549c5344838cb049de7ec6007",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-12-10-c4b65a5c",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "40300.0000000",
+      "amountStroops": "403000000000",
+      "date": "2026-12-10T20:35:35Z",
+      "timestamp": 1796934935,
+      "ledger": 65928734,
+      "txHash": "c4b65a5c85c223e1d17f198608bfb0802126c51831a266ed279f460c1222c40a",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/c4b65a5c85c223e1d17f198608bfb0802126c51831a266ed279f460c1222c40a",
+      "horizonLink": "https://horizon.stellar.org/transactions/c4b65a5c85c223e1d17f198608bfb0802126c51831a266ed279f460c1222c40a",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    },
+    {
+      "id": "wtgx-2026-12-17-ce8fa0c1",
+      "asset": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "amount": "60227.0000000",
+      "amountStroops": "602270000000",
+      "date": "2026-12-17T20:35:21Z",
+      "timestamp": 1797539721,
+      "ledger": 66049678,
+      "txHash": "ce8fa0c1ca6ddf84290c7311a1b488d9bee38f6bd444f7a0a98b9daff338600c",
+      "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
+      "link": "https://stellar.expert/explorer/public/tx/ce8fa0c1ca6ddf84290c7311a1b488d9bee38f6bd444f7a0a98b9daff338600c",
+      "horizonLink": "https://horizon.stellar.org/transactions/ce8fa0c1ca6ddf84290c7311a1b488d9bee38f6bd444f7a0a98b9daff338600c",
+      "operationCount": 1,
+      "operations": [
+        "clawback"
+      ],
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure."
+    }
+  ]
+}
