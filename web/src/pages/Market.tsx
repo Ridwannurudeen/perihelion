@@ -174,26 +174,6 @@ export default function Market({
           one USDC for every USDC lent. Somebody still has to send the
           transaction that closes the loan, and the contracts pay no reward for it.
         </p>
-        <h3>A project Stellar funded: slow shares cannot back loans</h3>
-        <p>
-          <strong>They said.</strong> The Stellar Community Fund awarded Octarine
-          $129,700. Its{" "}
-          <a href="https://communityfund.stellar.org/submissions/recbRpXosPJ3lhhgr">
-            application
-          </a>{" "}
-          says lending protocols cannot accept these assets as collateral,
-          because redeeming takes days or weeks and a liquidation has to be
-          instant.
-        </p>
-        <p>
-          <strong>What we do.</strong> The sale is agreed before the loan opens,
-          so nobody has to find a buyer on the day.
-        </p>
-        <p>
-          <strong>Where we fall short.</strong> Octarine plans auctions among
-          several buyers. As we read it, the same cash could then back many
-          loans. Ours locks one buyer&apos;s cash for one loan.
-        </p>
       </section>
       <section id="assets">
         <h2>Which real assets need this?</h2>
@@ -284,25 +264,12 @@ export default function Market({
         </p>
       </section>
       <section id="new">
-        <h2>How it differs</h2>
-        <p>
-          Locking a buyer&apos;s cash for one loan before it opens is an old
-          idea. In a search on 25 and 27 December 2026 that was not exhaustive, we
-          found no other project on any chain where cash that a buyer locked for
-          one loan before it opened still goes to the lender after the fund
-          company freezes the pledged shares or takes them back; in the closest
-          ones we read that lock a buyer&apos;s cash ahead, a freeze of the
-          account that holds the shares stops the payment and a take-back is the
-          lender&apos;s loss or is not handled. That covers on-chain projects; in ordinary finance, a
-          cash-backed guarantee has long done this.
-        </p>
+        <h2>Compared with plain Blend</h2>
         <p>
           On Blend, three things come together: the lender is a Blend pool with
           unchanged code, the issuer never has to approve that pool, and taking
-          back one loan&apos;s shares leaves the other loans alone. The same
-          search found no other Blend market, or Blend fork, that does all three.
-          We read other projects&apos; documents, not all of their code. The
-          price is capital: at least one USDC stays locked for every USDC
+          back one loan&apos;s shares leaves the other loans alone. The price is
+          capital: at least one USDC stays locked for every USDC
           borrowed.{" "}
           <a href="/economics#earning-cash">
             Can that cash earn while it waits?
@@ -313,81 +280,6 @@ export default function Market({
               ? "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market."
               : "Our own covered loans have run locally, not yet on a public network."}
         </p>
-        <p>
-          The closest projects we found, nearest first. All but Standby
-          (kunal-drall) have run on Stellar testnet:
-        </p>
-        <ul>
-          <li>
-            <a href="https://github.com/Hilda26/stayput">Stayput</a> is the
-            closest: its buyer pays only for shares the borrower&apos;s account
-            can still hand over, so a freeze makes its lender wait and a
-            take-back can cost its lender money. Ours pays the lender from the
-            locked cash in both cases, once the loan is due or in liquidation,
-            and it is our buyer who waits or loses.
-          </li>
-          <li>
-            <a href="https://github.com/Axlnd3r/ExitFloor">Outro</a> also locks
-            buyers&apos; cash first on unchanged Blend, for a whole pool. One
-            set of approvals serves many loans, where ours needs one for each.
-            Its pool holds the shares, so the issuer must approve the pool. We
-            found no handling of a take-back in its repository.
-          </li>
-          <li>
-            <a href="https://github.com/barisyzici/standby">
-              Standby (barisyzici)
-            </a>{" "}
-            locks buyers&apos; cash for a whole Blend pool and never values the
-            pool&apos;s collateral above that cash. For a gated fund the issuer
-            must approve its contract, and we found no handling of a freeze or a take-back.
-          </li>
-          <li>
-            <a href="https://github.com/kunal-drall/Standby">
-              Standby (kunal-drall)
-            </a>
-            , a different project built for another chain, locks buyers&apos; cash for each loan too. When
-            the issuer pauses its shares, that loan cannot be settled until the
-            pause is lifted.
-          </li>
-          <li>
-            <a href="https://github.com/jemaa3/covenant">Covenant</a> stops the
-            issuer from freezing a pool it protects, and makes it repay the
-            lender before it can take shares back. The issuer has to set up its
-            pool or its Blend adapter, and no
-            buyer&apos;s cash is locked ahead.
-          </li>
-          <li>
-            <a href="https://github.com/Khalid-000-ME/RWA-Guard">RWA Guard</a>{" "}
-            freezes a Blend pool within seconds of an issuer freeze or
-            take-back. That stops new loans. Its README leaves recovering the
-            missing money to the issuer and the pool operator.
-          </li>
-          <li>
-            <a href="https://github.com/EternalZaeron/overdose">Overdose</a> and{" "}
-            <a href="https://github.com/Ballast667/ballast-contracts">
-              Ballast
-            </a>{" "}
-            make liquidations on Blend work with a liquidator the issuer has
-            approved.
-          </li>
-          <li>
-            <a href="https://github.com/0xdopewilly/curb">Curb</a> buys fund
-            shares at the fund&apos;s own price, less a small fee, and since 26
-            December also from liquidations on Blend&apos;s unchanged code. It
-            reserves no cash for a particular loan.
-          </li>
-          <li>
-            <a href="https://github.com/Marvy247/Apstar">Apstar</a> is a desk for
-            fixed-term loans against tokenized Treasuries. After a default its
-            lender receives shares, or a claim on them until the issuer approves
-            it, not a buyer&apos;s cash.
-          </li>
-          <li>
-            <a href="https://github.com/noutbook2000/ratchet">Ratchet</a> covers
-            losses in a vault, not in a loan. Its backers can lock vault shares
-            that go on earning.
-          </li>
-        </ul>
       </section>
       <section id="gap">
         <h2>How much reaches Blend?</h2>
@@ -533,62 +425,6 @@ export default function Market({
           withdrawal, but the bidder already controlled the position inside
           Blend.
         </p>
-      </section>
-      <section id="liquidators">
-        <h2>How other markets clear auctions</h2>
-        <ul>
-          <li>
-            <a href="https://aave.com/docs/aave-v3/horizon">Aave Horizon</a>{" "}
-            requires approved liquidators and uses Chainlink bounds on net asset
-            value to guard against bad prices.
-          </li>
-          <li>
-            <a href="https://euler.finance/blog/building-lending-markets-for-permissioned-assets-with-securitize">
-              Euler and Securitize
-            </a>{" "}
-            route VBILL and STAC liquidations through one approved third party.
-            Recipients must also pass Securitize checks.
-          </li>
-          <li>
-            <a href="https://www.redstone.finance/blog/redstone-settle-bringing-instant-settlement-to-real-world-assets-liquidations/">
-              RedStone Settle
-            </a>{" "}
-            describes an auction for vetted bidders approved per token. The
-            winner takes on the wait for redemption.
-          </li>
-          <li>
-            <a href="https://github.com/Templar-Protocol/precept">Templar Precept</a>{" "}
-            is a fork of Blend v2.{" "}
-            <a href="https://github.com/Templar-Protocol/precept/blob/main/docs/official-markets.md">
-              Its docs
-            </a>{" "}
-            say no official market is live yet, though{" "}
-            <a href="https://defillama.com/protocol/templar-precept">
-              DefiLlama
-            </a>{" "}
-            tracks about $3.6M supplied on Stellar (21 Dec).
-          </li>
-          <li>
-            <a href="https://resources.symbiotic.fi/closing-the-liquidation-gap-in-onchain-rwa-lending-with-redstone">
-              Symbiotic Liquid Lane
-            </a>{" "}
-            and{" "}
-            <a href="https://docs.keyring.network/unwind/liquidations/auctions">
-              Keyring Unwind
-            </a>{" "}
-            use committed liquidation capital or deferred claims against
-            redemption proceeds.{" "}
-            <a href="https://github.com/monalika-walia/Leontief">Leontief</a>{" "}
-            publishes a vault adapter for restricted assets on Stellar.
-          </li>
-          <li>
-            <a href="https://github.com/BLNT-Protocol/blnt-contracts-v3">
-              BLNT V3
-            </a>
-            , derived from Blend, adds permissioned pools and accounting for
-            shares taken back.
-          </li>
-        </ul>
       </section>
       <section id="stellar">
         <h2>Credit already exists on Stellar</h2>

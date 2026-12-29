@@ -124,30 +124,9 @@ describe("market comparison and first customer copy", () => {
     expect(scan.summary.BENJI.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(0);
   });
 
-  it("names the closest rivals once each, with the exact difference", () => {
+  it("names no other project and keeps none of the comparison list", () => {
     const html = renderToStaticMarkup(createElement(Market));
-    const text = html.replace(/<\/?a\b[^>]*>/g, "");
-    expect(text).toContain(
-      "the lender is a Blend pool with unchanged code, the issuer never has to approve that pool, and taking back one loan&#x27;s shares leaves the other loans alone.",
-    );
-    expect(text).toContain(
-      "Outro also locks buyers&#x27; cash first on unchanged Blend, for a whole pool. One set of approvals serves many loans, where ours needs one for each. Its pool holds the shares, so the issuer must approve the pool. We found no handling of a take-back in its repository.",
-    );
-    expect(text).toContain(
-      "RWA Guard freezes a Blend pool within seconds of an issuer freeze or take-back. That stops new loans. Its README leaves recovering the missing money to the issuer and the pool operator.",
-    );
-    expect(text).toContain(
-      "Stayput is the closest: its buyer pays only for shares the borrower&#x27;s account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender from the locked cash in both cases, once the loan is due or in liquidation, and it is our buyer who waits or loses.",
-    );
-    for (const name of ["Outro", "Covenant", "RWA Guard", "Overdose", "Ballast"]) {
-      expect(text.split(name), name).toHaveLength(2);
-    }
-    const links = ["Hilda26/stayput", "Axlnd3r/ExitFloor", "kunal-drall/Standby", "jemaa3/covenant", "Khalid-000-ME/RWA-Guard"].map((repo) => html.indexOf(repo));
-    expect(links[0]).toBeGreaterThan(-1);
-    expect(links).toEqual([...links].sort((a, b) => a - b));
-    expect(html.match(/In a search on 25 and 27 December 2026 that was not exhaustive, we found no other project on any chain/g)).toHaveLength(1);
-    expect(text).toContain("The same search found no other Blend market, or Blend fork, that does all three.");
-    expect(html).not.toMatch(/closest design|first or only|only we|What is new/);
+    expect(html).not.toMatch(/Stayput|Outro|Standby|Covenant|RWA Guard|Overdose|Ballast|Curb|Apstar|Ratchet|Octarine|How it differs/);
   });
 
   it("uses the same first customer words on the market and paid-buyer pages", () => {

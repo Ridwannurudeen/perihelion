@@ -39,7 +39,7 @@ These are local tests. The 380-test suite runs against Blend's own contract file
 
 More: [every rule with its tests](SECURITY.md#invariants-and-the-tests-that-pin-them) and [what the comparison loan fails](SECURITY.md#raw-shares-with-the-same-cash).
 
-## Who needs it, and how it differs
+## Who needs it
 
 Three need moments: a dealer with no inventory, a position too large to sell quickly, a holder who will not sell.
 
@@ -48,10 +48,6 @@ Three need moments: a dealer with no inventory, a position too large to sell qui
 **We expect the need to be largest where shares are slow to cash out.** We [checked six real assets](https://perihelion.gudman.xyz/market#assets), including SPX, VALTS and CRDT (two-day redemptions). **[WisdomTree's WTGX](docs/pilot.md) is the simplest first integration:** on 22 December 2026, 592 of 594 approved accounts could approve a loan with their key; none of 1,019 holding Franklin Templeton's BENJI could ([result](scripts/market/holder-scan-2026-12-22.json), [script](scripts/market/holder_scan.py)). It sells quickly, so the need there is narrow; its issuer must still approve each loan. None has joined; we have asked no holder.
 
 **Why lock cash?** A dealer willing to own shares needs issuer approval to receive them, not to lock cash. The buyer locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24; scaled to $100,000, that fee is about $493, and a take-back costs it about $98,800. Lending at 5% earns only 0.71 USDC less, and one take-back costs about 200 such fees. A dealer not wanting shares should [simply lend](docs/pilot.md#2-reserve-provider-decision-sheet).
-
-**Locking a buyer's cash for one loan is not our idea. What happens to it after a freeze or a take-back is the difference.** We found no other project on any chain where cash a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back. Our search, on 25 and 27 December 2026, was not exhaustive. In the closest ones we read, a freeze of the account that holds the shares stops the payment, and a take-back is the lender's loss or is not handled.
-
-[Stayput](https://github.com/Hilda26/stayput) is the closest: a freeze makes its lender wait and a take-back can cost it money. Ours pays the lender from the locked cash in both cases, once due or in liquidation; our buyer waits or loses. [Others](docs/market.md#how-it-differs) are in the market document.
 
 On Blend, code unchanged, the issuer never approves the pool, a take-back spares other loans; one USDC stays locked per USDC borrowed.
 

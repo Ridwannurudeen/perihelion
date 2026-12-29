@@ -392,7 +392,7 @@ NETWORK=testnet bash scripts/testnet/gate_f.sh
 │   ├── GATES-notes.md              corrections to line numbers in recorded files
 │   ├── reference.md                this file
 │   ├── ECONOMICS.md                buyer economics, worked examples, measured local experiments
-│   ├── market.md                   market fit, competitors, counter-evidence, first users
+│   ├── market.md                   market fit, counter-evidence, first users
 │   ├── market-evidence.json        dated collateral appendix (flags, reserve visibility, missing coverage)
 │   ├── pilot.md                    first-customer story, reserve-provider decision sheet, issuer assessments
 │   ├── integration.md              restricted-collateral integration guide and version compatibility

@@ -12,17 +12,6 @@ Shares placed straight in Blend, with the same cash locked, could also be repaid
 
 See it on record: [the frozen loan](https://perihelion.gudman.xyz/app?loan=frozen) and [the taken-back loan](https://perihelion.gudman.xyz/app?loan=clawback).
 
-## What is different from other projects
-
-**The buyer pays first and carries the risk.** Others lock a buyer's cash too. [See that rule and ours side by side](https://perihelion.gudman.xyz/try), in contracts we wrote. [More projects we compared](market.md#how-it-differs).
-
-- [Stayput](https://github.com/Hilda26/stayput) is the closest. Its buyer pays for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money.
-- [Outro](https://github.com/Axlnd3r/ExitFloor) locks buyers' cash for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
-- [Standby (barisyzici)](https://github.com/barisyzici/standby) locks buyers' cash for a whole Blend pool and never values the pool's collateral above that cash. For a gated fund the issuer must approve its contract, and we found no handling of a freeze or a take-back.
-- [Standby (kunal-drall)](https://github.com/kunal-drall/Standby), a different project on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled until the pause is lifted.
-- [Standby (successaje)](https://github.com/successaje/standby), a third project of that name, [entered here](https://dorahacks.io/buidl/57040), lines up approved buyers' cash behind a Blend pool. If the issuer freezes its vault, it pauses until the freeze lifts.
-- [Covenant](https://github.com/jemaa3/covenant) stops the issuer from freezing a pool it protects, and makes it repay the lender before it can take shares back. The issuer has to set up its pool or its Blend adapter, and no buyer's cash is locked ahead.
-
 ## Try it: four presses, no wallet
 
 Open [the app](https://perihelion.gudman.xyz/app). Each step after the first is a testnet transaction with a "Proof" link.

@@ -166,16 +166,8 @@ function Loans({ record: { cashCode: code, takenBack, repaid } }: { record: Earn
           feed. We have not run a loan in one.
         </li>
       </ul>
-      <h3>Who had it before</h3>
       <p>
-        Standby capital that earns is not our idea.{" "}
-        <a href="https://docs.cork.tech/core-concepts/collateral-asset.md">Cork</a>,{" "}
-        <a href="https://resources.symbiotic.fi/closing-the-liquidation-gap-in-onchain-rwa-lending-with-redstone">
-          Symbiotic with RedStone
-        </a>
-        , <a href="https://docs.liquity.org/v2-faq/bold-and-earn">Liquity V2</a>{" "}
-        and <a href="https://github.com/noutbook2000/ratchet">Ratchet</a> did or
-        described it earlier. A <LocalTestLink /> covers more cases, among them a freeze of
+        A <LocalTestLink /> covers more cases, among them a freeze of
         the cash token itself.
       </p>
     </>

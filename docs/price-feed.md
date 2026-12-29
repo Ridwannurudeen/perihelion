@@ -83,5 +83,5 @@ The SHA-256 of the built file `gates/testdata/guarded_feed.wasm` is `4f64cfda604
 - The last 16 USPC updates, weekends included, came about 86,355 seconds apart, 45 seconds inside the 24-hour limit. One update landed about 14 seconds after its timestamp, and another landed about 31 seconds before the old price expired. A late update halts the market until it arrives.
 - A wrong price inside the band is accepted.
 - A source that uses the whole transaction budget stops the call with a budget error rather than yielding a price. One shared feed serves both assets, so that one source blocks both until it is fixed or replaced in a new market.
-- A guarded price is not new. Other projects limit prices too. The new part is that this loan's exit needs no price.
+- This loan's exit needs no price.
 - There is no outside audit. This is not production ready.

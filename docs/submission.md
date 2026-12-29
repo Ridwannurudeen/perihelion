@@ -53,20 +53,9 @@ A buyer of slow shares must hold them, so it would want a larger discount than i
 
 In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stellar, about 0.1%, was lending collateral ([RedStone](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). Stellar's foundation names [a tokenized fund share posted as collateral](https://stellar.org/blog/foundation-news/stellar-2026-year-in-review) as a next step.
 
-## How it differs
-
-Locking a buyer's cash first is an old idea. We found no other project on any chain where cash that a buyer locked for one loan before it opened still goes to the lender after the fund company freezes the pledged shares or takes them back. Our search, on 25 and 27 December 2026, was not exhaustive. In the closest ones we read that lock a buyer's cash ahead, a freeze of the account that holds the shares stops the payment, and a take-back is the lender's loss or is not handled. In ordinary finance, a cash-backed guarantee has long done this.
-
-- [Stayput](https://github.com/Hilda26/stayput) is the closest: its buyer pays only for shares the borrower's account can still hand over, so a freeze makes its lender wait and a take-back can cost its lender money. Ours pays the lender in both cases, once the loan is due or in liquidation.
-- [Outro](https://github.com/Axlnd3r/ExitFloor) also locks buyers' cash first, for a whole Blend pool, with fewer approvals than ours. The issuer must approve its pool, and we found no handling of a take-back in its repository.
-- [Standby (barisyzici)](https://github.com/barisyzici/standby) locks buyers' cash for a whole Blend pool and never values the pool's collateral above that cash. For a gated fund the issuer must approve its contract, and we found no handling of a freeze or a take-back.
-- [Standby (kunal-drall)](https://github.com/kunal-drall/Standby), on another chain, locks buyers' cash for each loan too. When the issuer pauses its shares, that loan cannot be settled until the pause is lifted.
-- [Covenant](https://github.com/jemaa3/covenant) stops the issuer from freezing a pool it protects, and makes it repay the lender before it can take shares back. The issuer has to set up its pool or its Blend adapter, and no buyer's cash is locked ahead.
-
-The same search found no other Blend market with all three differences above. The price is capital: at least one USDC stays locked for every USDC borrowed. [On testnet](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) that cash was a test dollar that gains value as it waits, and both loans closed. [More competitors](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md).
-
 ## Limits
 
+- The price is capital: at least one USDC stays locked for every USDC borrowed. [On testnet](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) that cash was a test dollar that gains value as it waits, and both loans closed.
 - Test assets and a mock price. The recorded loans used our accounts. No real issuer, buyer or lender yet.
 - In the app either side of a loan may give the issuer's order on it. A real issuer decides alone.
 - No outside or human audit; AI agents reviewed earlier code. Not production-ready.

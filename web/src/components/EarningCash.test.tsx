@@ -53,16 +53,15 @@ describe("can the locked cash earn while it waits", () => {
     expect(txLinks(html)).toHaveLength(6);
   });
 
-  it("says what we set ourselves, what it does not solve and who had it before", () => {
+  it("says what we set ourselves, and what it does not solve", () => {
     for (const raw of [record, onlyA]) {
-      const { html, text } = read(raw);
+      const { text } = read(raw);
       expect(text).toContain("The 4% a year is a rate we chose.");
       expect(text).toContain("TESTEARN is our own test dollar. Our own window exchanges it");
       expect(text).toContain("The borrower, the buyer and the third account are ours.");
       expect(text).toContain("About two dollars still stand behind each dollar borrowed: the lenders' and the buyer's. In the taken-back loan it was 2.25, because the buyer locked 10,000.00 for a loan of 8,000.00.");
       expect(text).toContain("The debt grows with the token's price too");
       expect(text).toContain("its issuer may freeze it or take it back, it can lose value, and the loan depends on its price feed. We have not run a loan in one.");
-      for (const name of ["Cork", "Symbiotic with RedStone", "Liquity V2", "Ratchet"]) expect(html).toContain(`${name}</a>`);
       expect(text).not.toMatch(/[\u2013\u2014]|\b(novel|guaranteed?|safe|liquidated|solved|halved)\b|\bthe (first|only)\b/i);
     }
   });
