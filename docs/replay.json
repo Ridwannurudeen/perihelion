@@ -172,7 +172,7 @@
       "txHash": "105c58b31ec7823ffdfcf4dcce567931eb66baa4e15be0d1c91c9f9b2aab6b37",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/105c58b31ec7823ffdfcf4dcce567931eb66baa4e15be0d1c91c9f9b2aab6b37",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -215,7 +215,7 @@
       "txHash": "8649c7e86a805b677ae628be3c37d2cd4f1762cbf02ae2a002064b03a5b9d97c",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/8649c7e86a805b677ae628be3c37d2cd4f1762cbf02ae2a002064b03a5b9d97c",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -258,7 +258,7 @@
       "txHash": "0e98d6ae92c4fa1b425518a1c0c03dc7fdb9d809e70bae644d33584eac509874",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/0e98d6ae92c4fa1b425518a1c0c03dc7fdb9d809e70bae644d33584eac509874",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -301,7 +301,7 @@
       "txHash": "858ff6b1cfb09f47df08e1ce6c1331e756635e922b7f3376133a2d648380cf77",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/858ff6b1cfb09f47df08e1ce6c1331e756635e922b7f3376133a2d648380cf77",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -344,7 +344,7 @@
       "txHash": "2161e52e45a17a5deedf11b4320d20e6cf734a039778ce1f7aa068762951fe4e",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/2161e52e45a17a5deedf11b4320d20e6cf734a039778ce1f7aa068762951fe4e",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -387,7 +387,7 @@
       "txHash": "9f9fd4a01099b45dd8e95a599ddd4e564a0b9177037a9628fb92e4fcc227038f",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/9f9fd4a01099b45dd8e95a599ddd4e564a0b9177037a9628fb92e4fcc227038f",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -430,7 +430,7 @@
       "txHash": "30e5ef2c08b92e4058faceb0a2b0824e942c8a8817ddc1ec4a4683de169298db",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/30e5ef2c08b92e4058faceb0a2b0824e942c8a8817ddc1ec4a4683de169298db",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -473,7 +473,7 @@
       "txHash": "796676a23facdf32ede37bfb3435dd4be0da43548f592b486534edfcb1bf2a2f",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/796676a23facdf32ede37bfb3435dd4be0da43548f592b486534edfcb1bf2a2f",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -516,7 +516,7 @@
       "txHash": "20c5893cdab77a2aa7f72639701861e686521af549c5344838cb049de7ec6007",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/20c5893cdab77a2aa7f72639701861e686521af549c5344838cb049de7ec6007",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -559,7 +559,7 @@
       "txHash": "c4b65a5c85c223e1d17f198608bfb0802126c51831a266ed279f460c1222c40a",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/c4b65a5c85c223e1d17f198608bfb0802126c51831a266ed279f460c1222c40a",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
@@ -602,7 +602,7 @@
       "txHash": "ce8fa0c1ca6ddf84290c7311a1b488d9bee38f6bd444f7a0a98b9daff338600c",
       "from": "GBMGZFAHF7IS4XTKMH5TMKDGEZL64GXOKCWX7QVMV3J67QDC4L7E5BFD",
       "link": "https://stellar.expert/explorer/public/tx/ce8fa0c1ca6ddf84290c7311a1b488d9bee38f6bd444f7a0a98b9daff338600c",
-      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain), not a seizure.",
+      "whatItMostLikelyWas": "Ordinary redemption processed by clawback: one clawback operation returns the shares from the holder account to the issuer; the holder account repeatedly receives WTGX from the issuer and returns it by clawback, and the transaction contains no freeze, deauthorization or payment. Most likely an ordinary redemption (cash settled off-chain).",
       "operations": [
         "clawback"
       ],
