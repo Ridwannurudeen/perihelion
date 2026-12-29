@@ -26,7 +26,7 @@
 #                 on a local network.
 #
 # The state and the journal are those of the market's deployment. The accounts
-# are perihelion-working-borrower, -buyer and -closer (perihelion-working-local-*
+# are perihelion-working-2-borrower, -buyer and -closer (perihelion-working-2-local-*
 # on a local network), funded by the test faucet. The record goes to
 # deployments/working-loans.json, or next to a local market's state.
 set -euo pipefail
@@ -129,6 +129,7 @@ postcondition() {
     loan_?_draw*) quote_status_is "${!quote}" 1 ;;
     loan_?_take_back) empty "$SHARE" "${!escrow}" ;;
     loan_?_settle|loan_?_repay) loan_status_is "${!escrow}" 2 ;;
+    loan_a_closer_trust) horizon_has_trustline "$CLOSER_ADDR" "$CASH_CODE" "$CASH_ADDR" ;;
     loan_?_collect) empty "$CASH" "${!escrow}" || return $?; empty "$CASH" "${!quote}" ;;
     *) market_postcondition "$@" ;;
   esac
@@ -229,6 +230,8 @@ working_main() {
   # The desk owns the issuer's controller and carries out the order for a party.
   run loan_a_take_back invoke_node "$BORROWER" "$DESK" take_back "[$(A "$BORROWER_ADDR"),$(A "$LOAN_A_ESCROW")]" >/dev/null
   [ -n "${LOAN_A_COUNTED:-}" ] || { save LOANS_KNOWN "${LOANS_KNOWN:-} $LOAN_A_ESCROW"; save LOAN_A_COUNTED 1; }
+  # A classic account needs a trustline to receive the closer's fee.
+  run loan_a_closer_trust "$S" tx new change-trust "${NET[@]}" --source "$CLOSER" --line "$CASH_CODE:$CASH_ADDR" >/dev/null
   run loan_a_settle invoke_node "$CLOSER" "$LOAN_A_ESCROW" settle "[$(A "$CLOSER_ADDR"),$(I 0)]" >/dev/null
   run loan_a_collect invoke_node "$BUYER" "$LOAN_A_QUOTE" release "[]" >/dev/null
 

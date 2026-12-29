@@ -42,19 +42,25 @@ if [ "$MARKET" = earn ]; then
 fi
 # The loans' escrow code. Only the working-cash market differs from the release.
 ESCROW_WASM_FILE=""
+# The keys and the state directory are named after KEY_NAME.
+KEY_NAME=$MARKET
 if [ "$MARKET" = working ]; then
   RECORD_NAME=working
   LOCAL_PORT_DEFAULT=8074
   ESCROW_WASM_FILE=$OPEN_ROOT/gates/testdata/working_escrow.wasm
+  # The first deployment, keys perihelion-working-*, runs an earlier escrow that
+  # paid the closer's fee in a way that could refuse the closing. It is kept as it
+  # is, and this is the second one.
+  KEY_NAME=working-2
 fi
 
 if [ "$NETWORK" = testnet ]; then
-  KEY_PREFIX=perihelion-$MARKET
-  OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$MARKET-state}
+  KEY_PREFIX=perihelion-$KEY_NAME
+  OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$KEY_NAME-state}
   OPEN_RECORD=${OPEN_RECORD_OUT:-$OPEN_ROOT/deployments/$RECORD_NAME.json}
 else
-  KEY_PREFIX=perihelion-$MARKET-local
-  OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$MARKET-state/local}
+  KEY_PREFIX=perihelion-$KEY_NAME-local
+  OPEN_STATE=${OPEN_STATE_DIR:-$HOME/perihelion-$KEY_NAME-state/local}
   OPEN_RECORD=${OPEN_RECORD_OUT:-$OPEN_STATE/deployment.json}
   # Its own local network, apart from every other script's port and container.
   export SBX_LOCAL_PORT=${SBX_LOCAL_PORT:-$LOCAL_PORT_DEFAULT}

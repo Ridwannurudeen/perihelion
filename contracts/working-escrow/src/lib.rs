@@ -552,15 +552,17 @@ fn pay_owed(e: &Env, loan: &Loan, me: &Address) -> i128 {
     left
 }
 
-/// Pay `amount` to `to` from liquid cash; record the rest as owed.
+/// Pay `amount` to `to` from liquid cash; record the rest as owed. A payee
+/// that cannot receive the cash (a classic account without a trustline, for
+/// one) is owed all of it, so it never blocks the closing.
 fn pay_or_owe(e: &Env, loan: &Loan, me: &Address, to: &Address, amount: i128) {
     if amount <= 0 {
         return;
     }
     let cash = token::Client::new(e, &loan.cash);
-    let now = amount.min(cash.balance(me));
-    if now > 0 {
-        cash.transfer(me, to, &now);
+    let mut now = amount.min(cash.balance(me));
+    if now > 0 && cash.try_transfer(me, to, &now).is_err() {
+        now = 0;
     }
     if amount > now {
         let left = amount - now;
@@ -1048,7 +1050,9 @@ impl WorkingEscrow {
 
     /// The buyer pulls the GATED above outstanding NOTE and the borrower's
     /// deferred collateral, and its cash: liquid, plus any deposit Blend now
-    /// lets out, after paying what is owed. Fails only when nothing moves.
+    /// lets out, after paying what is owed. Cash owed to a payee that cannot
+    /// receive it yet stays in the escrow; the buyer gets the rest. Fails only
+    /// when nothing moves.
     pub fn claim(e: Env) {
         let loan = load(&e);
         if loan.status != Status::Settled {
@@ -1060,7 +1064,8 @@ impl WorkingEscrow {
         let still_owed = pay_owed(&e, &loan, &me);
         let excess = gated_excess(&e, &loan, &me);
         let cash = token::Client::new(&e, &loan.cash);
-        let left = if still_owed > 0 { 0 } else { cash.balance(&me) };
+        // Cash still owed to a closer or the borrower stays behind for them.
+        let left = (cash.balance(&me) - still_owed).max(0);
         if excess == 0 && left == 0 {
             panic_with_error!(&e, EscrowError::NothingToClaim);
         }

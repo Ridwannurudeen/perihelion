@@ -14,7 +14,7 @@ use soroban_sdk::{
     testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Error, IntoVal,
 };
-use working_escrow::{closer_fee, EscrowError, Status, WorkingEscrowClient};
+use working_escrow::{closer_fee, EscrowError, Owed, Status, WorkingEscrowClient};
 
 use crate::fixture::*;
 use crate::pool_default::{
@@ -302,6 +302,39 @@ fn working_take_back_lets_a_stranger_close_before_maturity_for_a_fee() {
     assert!(f.pool.get_positions(&l.id).supply.is_empty());
 }
 
+/// A closer that is a classic account without a trustline for the cash cannot
+/// receive its fee; on public testnet that refused our first closing (error
+/// #13 of the cash token). The closing goes through and the fee is owed. The
+/// buyer gets the rest at once, and the closer its fee once it can receive it.
+#[test]
+fn working_closer_without_a_trustline_is_owed_its_fee() {
+    let l = opened(30);
+    let f = &l.cf.f;
+    f.gated.admin.clawback(&l.id, &COLLATERAL);
+    let closer = f.account([7; 32]);
+    let debt = l.cf.usdc_debt(&l.id);
+    assert_eq!(debt, LOAN);
+    l.escrow.settle(&closer, &0);
+    assert_closed(&l);
+    let fee = closer_fee(debt, CEILING);
+    assert_eq!(
+        l.escrow.owed(),
+        Some(Owed {
+            to: closer.clone(),
+            amount: fee
+        })
+    );
+    l.escrow.claim();
+    assert_eq!(f.usdc.token.balance(&l.buyer), CEILING - LOAN - fee);
+    assert_eq!(f.usdc.token.balance(&l.id), fee);
+    assert_eq!(l.escrow.release(), fee);
+
+    f.set_trustline_limit(&f.usdc, &closer, i64::MAX);
+    assert_eq!(l.escrow.release(), 0);
+    assert_eq!(f.usdc.token.balance(&closer), fee);
+    assert_eq!(f.usdc.token.balance(&l.id), 0);
+    assert_eq!(l.escrow.owed(), None);
+}
 /// At 100% utilisation a take-back still closes: Blend takes the repayment
 /// from the deposit itself, and no cash leaves the pool. What the deposit
 /// holds above the debt waits in Blend, and so does the closer's fee, until a
