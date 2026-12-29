@@ -490,6 +490,12 @@ impl<'a> Fixture<'a> {
 /// `cp $CARGO_TARGET_DIR/wasm32v1-none/release/covered_escrow.wasm gates/testdata/covered_escrow.wasm`
 const COVERED_ESCROW_WASM: &[u8] = include_bytes!("../testdata/covered_escrow.wasm");
 
+/// working-escrow built by `stellar contract build --package working-escrow`.
+/// Rebuild and copy it to gates/testdata/working_escrow.wasm whenever
+/// working-escrow changes:
+/// `cp $CARGO_TARGET_DIR/wasm32v1-none/release/working_escrow.wasm gates/testdata/working_escrow.wasm`
+const WORKING_ESCROW_WASM: &[u8] = include_bytes!("../testdata/working_escrow.wasm");
+
 /// A Blend pool with a NOTE collateral reserve and a live cover whose NOTE
 /// minter is the cover contract itself.
 pub struct CoverFixture<'a> {
@@ -518,6 +524,23 @@ impl<'a> CoverFixture<'a> {
         Self::with_note_config(0, 1, 0)
     }
 
+    /// The standard market whose cover deploys `working-escrow`: the buyer's
+    /// cash is deposited in the pool while the loan is open.
+    pub fn with_working_escrow() -> CoverFixture<'a> {
+        Self::build(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::Market,
+            false,
+            CASH_C_FACTOR,
+            None,
+            WORKING_ESCROW_WASM,
+        )
+    }
+
     pub fn new_without_snapshots() -> CoverFixture<'a> {
         Self::with_cash_c_factor(CASH_C_FACTOR)
     }
@@ -535,6 +558,7 @@ impl<'a> CoverFixture<'a> {
             false,
             cash_c_factor,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -551,6 +575,7 @@ impl<'a> CoverFixture<'a> {
             false,
             CASH_C_FACTOR,
             Some(make_cash),
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -569,6 +594,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -586,6 +612,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -602,6 +629,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -618,6 +646,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -634,6 +663,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -650,6 +680,7 @@ impl<'a> CoverFixture<'a> {
             true,
             CASH_C_FACTOR,
             None,
+            COVERED_ESCROW_WASM,
         )
     }
 
@@ -663,6 +694,7 @@ impl<'a> CoverFixture<'a> {
         snapshots: bool,
         cash_c_factor: u32,
         make_cash: Option<fn(&Env, &Address) -> Asset<'a>>,
+        escrow_wasm: &[u8],
     ) -> CoverFixture<'a> {
         let mut e = Env::default();
         if !snapshots {
@@ -877,7 +909,7 @@ impl<'a> CoverFixture<'a> {
         gated.admin.set_authorized(&cover_id, &true);
         let escrow_wasm_hash = e
             .deployer()
-            .upload_contract_wasm(soroban_sdk::Bytes::from_slice(&e, COVERED_ESCROW_WASM));
+            .upload_contract_wasm(soroban_sdk::Bytes::from_slice(&e, escrow_wasm));
         e.register_at(
             &cover_id,
             cover::Cover,

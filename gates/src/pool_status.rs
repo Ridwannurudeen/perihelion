@@ -107,7 +107,7 @@ pub(crate) fn open_loan(cf: &CoverFixture, maturity: u64) -> Loan {
 
 /// Queue backstop withdrawals until `update_status` moves the pool to
 /// `status` (on ice or frozen).
-fn set_backstop_status(cf: &CoverFixture, status: u32) {
+pub(crate) fn set_backstop_status(cf: &CoverFixture, status: u32) {
     let f = &cf.f;
     let pool_id = f.pool.address.clone();
     let shares = f.backstop.user_balance(&pool_id, &cf.whale).shares;

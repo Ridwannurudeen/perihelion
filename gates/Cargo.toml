@@ -19,6 +19,7 @@ note = { path = "../contracts/note", features = ["testutils"] }
 pool-governor = { path = "../contracts/pool-governor", features = ["testutils"] }
 reserve-quote = { path = "../contracts/reserve-quote", features = ["testutils"] }
 valuation-guard = { path = "../contracts/valuation-guard", features = ["testutils"] }
+working-escrow = { path = "../contracts/working-escrow", features = ["testutils"] }
 
 [dev-dependencies]
 proptest = "=1.12.0"
