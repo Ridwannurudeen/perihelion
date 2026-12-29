@@ -310,7 +310,7 @@ describe("shared read primitives", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("starts again at the RPC's oldest ledger when retention passed the requested start", async () => {
+  it("reads on from the RPC's oldest ledger but marks the range incomplete when retention passed the requested start", async () => {
     const calls: Api.GetEventsRequest[] = [];
     const server = {
       getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
@@ -322,14 +322,44 @@ describe("shared read primitives", () => {
       }),
     } as unknown as Server;
     const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
-    expect(result.complete).toBe(true);
+    expect(result.complete).toBe(false);
     expect(result.events.map((entry) => entry.id)).toEqual(["50-0"]);
     expect(result.warnings).toEqual([
-      `RPC event retention starts at ledger 40, after the requested ledger 1, for ${COVER}; events before that ledger may be unavailable`,
+      `RPC event retention moved to ledger 40 before ledgers 1 to 39 were read for ${COVER}; events in those ledgers are missing`,
     ]);
     expect(calls.map((call) => [call.startLedger, call.endLedger])).toEqual([
       [1, 101],
       [40, 101],
+    ]);
+  });
+
+  it("names only the unread ledgers when retention moves past a window it already began", async () => {
+    const calls: Api.GetEventsRequest[] = [];
+    let latest = 99;
+    const server = {
+      getEvents: vi.fn(async (request: Api.GetEventsRequest) => {
+        calls.push(request);
+        if (request.startLedger === 1) {
+          // The RPC is one ledger behind: the window is read to ledger 30 and retried.
+          return response([event(30, "30-0")], cursorFor(99), latest);
+        }
+        if (request.startLedger === 31) {
+          latest = 100;
+          throw { code: -32600, message: "startLedger must be within the ledger range: 60 - 100" };
+        }
+        return response([event(70, "70-0")], cursorFor(100), latest);
+      }),
+    } as unknown as Server;
+    const result = await fetchEventRange(server, FILTERS, 1, 100, COVER);
+    expect(result.complete).toBe(false);
+    expect(result.events.map((entry) => entry.id)).toEqual(["30-0", "70-0"]);
+    expect(result.warnings).toEqual([
+      `RPC event retention moved to ledger 60 before ledgers 31 to 59 were read for ${COVER}; events in those ledgers are missing`,
+    ]);
+    expect(calls.map((call) => [call.startLedger, call.endLedger])).toEqual([
+      [1, 101],
+      [31, 101],
+      [60, 101],
     ]);
   });
 

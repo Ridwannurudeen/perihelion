@@ -497,7 +497,9 @@ function retentionStart(error: unknown): number | null {
  * and returns a full page's cursor after its last event, or an end-of-window
  * cursor after a short page. Follow continuation cursors even when the last
  * event is on the final requested ledger, filter events beyond the cutoff,
- * and mark `complete` false when traversal cannot exhaust a window.
+ * and mark `complete` false when traversal cannot exhaust a window. When the
+ * RPC refuses a start ledger it no longer keeps, read on from its oldest kept
+ * ledger and mark `complete` false: the skipped ledgers' events are lost.
  */
 export async function fetchEventRange(
   server: Server,
@@ -526,6 +528,7 @@ export async function fetchEventRange(
     let lagExhausted = false;
     let lastObservedLatest: number | null = null;
     let retained: number | null = null;
+    let unread = scanStart;
     for (;;) {
       let cursor: string | undefined;
       let terminalLag = false;
@@ -544,6 +547,7 @@ export async function fetchEventRange(
           const oldest = cursor ? null : retentionStart(error);
           if (oldest === null || oldest <= scanStart || oldest > toLedger) throw error;
           retained = oldest;
+          unread = scanStart;
           break;
         }
         if (typeof response.latestLedger === "number") observe?.(response.latestLedger);
@@ -598,8 +602,11 @@ export async function fetchEventRange(
       }
     }
     if (retained !== null) {
+      // The ledgers from `unread` to `retained - 1` left the RPC before they
+      // were read, so their events are lost to this traversal.
+      complete = false;
       warnings.push(
-        `RPC event retention starts at ledger ${retained}, after the requested ledger ${from}, for ${label}; events before that ledger may be unavailable`,
+        `RPC event retention moved to ledger ${retained} before ledgers ${unread} to ${retained - 1} were read for ${label}; events in those ledgers are missing`,
       );
       from = retained;
       windowStart = retained;

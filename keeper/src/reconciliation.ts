@@ -2821,6 +2821,8 @@ function evaluateCoverage(input: CoverageEvaluationInput): ReconciliationCoverag
     inconsistencies,
     complete:
       consistent &&
+      // The health read's retention notice names where the event window
+      // starts; ledgers dropped inside that window carry their own warning.
       finalWarnings.filter(
         (warning) => !warning.startsWith("RPC event retention starts"),
       ).length === 0 &&

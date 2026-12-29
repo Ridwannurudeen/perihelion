@@ -496,8 +496,10 @@ Before any contract call the collection checks that the deployment's cover and
 pool exist on the ledger, and stops with the missing contract's name if not
 (for example `deployments/testnet.json`, whose cover was predicted for the
 older pool but never deployed). If the RPC's event retention moves past the
-requested start ledger during a long collection, the event read starts again
-at the RPC's oldest ledger and adds an `RPC event retention starts` warning.
+requested start ledger during a long collection, the event read carries on
+from the RPC's oldest ledger, adds an `RPC event retention moved to ledger ...`
+warning naming the ledgers it could not read, and the report is marked
+incomplete.
 A holder account with no GATED trustline is read as holding no GATED and not
 authorized, with a coverage note, instead of as a failed read.
 
@@ -573,8 +575,9 @@ warning, and has no `missingEvidence`. Warnings and missing evidence that make
 a report incomplete include:
 
 - event-traversal warnings: the RPC latest ledger is behind the cutoff, the RPC
-  event window starts after the cutoff, pagination did not reach the target
-  ledger, or events are malformed;
+  event window starts after the cutoff, retention moved past ledgers before
+  they were read, pagination did not reach the target ledger, or events are
+  malformed;
 - listed loans not registered with the cover; flow differences or pending-NOTE
   mismatches when the collection did not cross ledgers; a cover event naming a
   holder missing from the holder snapshot;
