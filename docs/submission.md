@@ -14,7 +14,7 @@ The borrower can close the loan from that cash at any time. Once it is due or in
 
 ## Try it
 
-No wallet, about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares stay frozen. Then [compare it with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there a freeze stops the payment.
+No wallet, about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares stay frozen. This demo closes the loan early: you do it, as the borrower, before it is due. The recorded proof below is a close after the due time, by a separate account. Then [compare it with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there a freeze stops the payment.
 
 In the same app you can repay and get your shares back, [back a loan](https://perihelion.gudman.xyz/app?tab=back) with your own test cash, [take the shares back as the issuer](https://perihelion.gudman.xyz/app?tab=issuer), [cut or stop the price](https://perihelion.gudman.xyz/app?tab=drill) and still close the loan, [lend](https://perihelion.gudman.xyz/app?tab=lend), and close a stranger's loan once due. Each step is a testnet transaction with a link. Our program plays whoever is missing.
 
@@ -26,7 +26,7 @@ In a local test of two frozen loans with equal cash locked, the same kind of cal
 
 ## Who would lock cash for this?
 
-A dealer who wants the shares. It needs the issuer's approval to receive them, not to lock the cash. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
+A dealer who wants the shares at a discount, not someone doing it for the fee; in [two testnet loans](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/yield-cash.md) the locked cash was a test dollar of ours that gains value while it waits. It needs the issuer's approval to receive them, not to lock the cash. In our example it locks 860 USDC behind an 850 USDC loan. The borrower pays 6.00% a year on the 860 up front, 4.24 USDC for 30 days, plus Blend's interest. The buyer:
 
 - **Repaid:** gets the cash back, keeps the fee.
 - **Not repaid:** can collect 1,000 shares for about 850 USDC, unless outside bidders took some.

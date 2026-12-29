@@ -350,6 +350,7 @@ export const end = {
   lostText: (paid: string, fee: string, rest: string) =>
     `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee does not cover that risk.`,
   compare: "Compare with a buyer that pays only when it gets the shares",
+  closedEarly: "You closed this as the borrower, before it was due.",
   recorded: {
     before: "In this test one person can act as both borrower and issuer. On 24 December 2026 separate accounts of ours did it: one ",
     froze: "froze a loan's shares",

@@ -6,6 +6,7 @@ import * as text from "./copy";
 import { Icon } from "./icons";
 import { useMarket, type Busy, type Tab } from "./market";
 import {
+  closedEarlyByViewer,
   clockTime,
   dollars,
   loanCard,
@@ -519,6 +520,7 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
             <>
               {loan.shareState === "frozen" ? (
                 <p className="app-small">
+                  {closedEarlyByViewer(loan, viewer, history ?? null) ? `${text.end.closedEarly} ` : null}
                   {text.end.recorded.before}
                   <OutLink href={txUrl(text.end.recorded.frozeTx)}>{text.end.recorded.froze}</OutLink>
                   {text.end.recorded.between}

@@ -1,3 +1,4 @@
+import { LABELS } from "./history";
 import { describe, expect, it } from "vitest";
 import type { AppChain, Loan, Result, Snapshot } from "./chain-types";
 import { createFakeChain, fakeControl, memoryStore } from "./fake-chain";
@@ -10,6 +11,7 @@ import {
   borrowForm,
   borrowStage,
   clockTime,
+  closedEarlyByViewer,
   countdown,
   dollars,
   exact,
@@ -430,4 +432,22 @@ it("does not guess how a closed loan ended", () => {
   expect(JSON.stringify([card.title, card.end, map])).not.toMatch(/kept|paid (back|in)|repa/i);
   const read = { ...closed, ending: "repaid" as const, paid: 800n * U };
   expect(loanCard(read, viewer).badge.label).toBe("Repaid");
+});
+
+describe("closedEarlyByViewer", () => {
+  const closed = { escrow: "CLOAN", borrower: "GME", backer: "CPROGRAM", ending: "paid-by-cash", maturity: 2000 } as Loan;
+  const at = (me: string, now: number) => ({ me, program: "CPROGRAM", now });
+
+  it("is true only for the borrower, on a loan paid from the locked cash, before the due time", () => {
+    expect(closedEarlyByViewer(closed, at("GME", 1000), null)).toBe(true);
+    expect(closedEarlyByViewer(closed, at("GME", 2000), null)).toBe(false);
+    expect(closedEarlyByViewer(closed, at("GOTHER", 1000), null)).toBe(false);
+    expect(closedEarlyByViewer({ ...closed, ending: "repaid" }, at("GME", 1000), null)).toBe(false);
+  });
+
+  it("still says so after the due time when the record of the close is earlier", () => {
+    const record = (when: number) => [{ hash: "a", at: when, label: LABELS.settle, escrow: "CLOAN" }];
+    expect(closedEarlyByViewer(closed, at("GME", 3000), record(1500))).toBe(true);
+    expect(closedEarlyByViewer(closed, at("GME", 3000), record(2500))).toBe(false);
+  });
 });

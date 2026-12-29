@@ -1,7 +1,8 @@
 /** What each screen shows, worked out from the chain's state alone. */
 
 import { formatUnits, parseUnits, shortAddress } from "../lib/format";
-import type { Account, Address, Ask, FailureKind, Limits, Loan, Pool, Snapshot } from "./chain-types";
+import type { Account, Address, Ask, FailureKind, HistoryEntry, Limits, Loan, Pool, Snapshot } from "./chain-types";
+import { LABELS } from "./history";
 import * as text from "./copy";
 
 const UNIT = 10_000_000n;
@@ -371,6 +372,15 @@ export function nameOf(address: Address, { me, program }: Viewer, start = false)
 
 export const otherSide = (loan: Loan, viewer: Viewer) =>
   nameOf(roleIn(loan, viewer.me) === "borrower" ? loan.backer : loan.borrower, viewer);
+
+/** The borrower paid from the locked cash before the due time, by the clock or by the record of their own close. */
+export const closedEarlyByViewer = (loan: Loan, { me, now }: Viewer, history: HistoryEntry[] | null) =>
+  loan.ending === "paid-by-cash" &&
+  roleIn(loan, me) === "borrower" &&
+  (now < loan.maturity ||
+    (history ?? []).some(
+      (entry) => entry.escrow === loan.escrow && entry.label === LABELS.settle && entry.at < loan.maturity,
+    ));
 
 export const isDue = (loan: Loan, now: number) => loan.state === "open" && now >= loan.maturity;
 const hasLapsed = (loan: Loan, now: number) => loan.state === "waiting" && now > loan.drawBy;
