@@ -15,9 +15,9 @@ Before a loan against tokenized fund shares opens, a buyer who wants the shares 
 | **takes the shares back** | The lender can lose | Lender paid from locked cash once due; buyer loses |
 | **freezes the shares** | The lender waits ([try it](https://perihelion.gudman.xyz/try)) | Lender paid from locked cash once due; buyer waits |
 
-<img src="docs/images/frozen-loan.png" width="680" alt="A practice loan in the app after a freeze, not a take-back: 1,000 shares frozen by the fund and unsellable, 1,000.00 locked test dollars that can still pay, lenders owed 800.00">
+<img src="docs/images/taken-back-loan.png" width="680" alt="A practice loan in the app after a take-back: the lenders were paid in full, 800.00 test dollars from the locked cash; 0 shares left, taken by the fund, nothing to sell; the borrower kept 800.00; the buyer lost 799.84 and got 200.00 back">
 
-*This picture shows a freeze, the second row of the table, not a take-back: the app on an offline local run. Live, each step is a testnet transaction.*
+*A take-back, the first row of the table, after pressing "Take the shares back" and then "Let the locked cash pay" as the borrower, before the due date. The app ran on a local development server with its in-memory practice market (`/app?fake`), which sends nothing to the network. The locked 1,000.00 covered the debt, so nobody added interest. Live, each step is a testnet transaction.*
 [Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Compared with plain Blend](#compared-with-plain-blend) · [Limits](#limits)
 
 ## What you can do in the app

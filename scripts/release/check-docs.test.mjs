@@ -105,6 +105,22 @@ test("fails a missing relative link", async () => {
   );
 });
 
+test("fails an HTML picture whose file does not exist", async () => {
+  await addedFailure(
+    "README.md",
+    '<img src="docs/images/frozen-loan.png" width="680" alt="A loan">',
+    /picture docs\/images\/frozen-loan\.png does not exist/,
+  );
+});
+
+test("passes an HTML picture whose file exists", async () => {
+  const original = readDoc("README.md");
+  const result = await checkDocs({
+    files: { "README.md": `${original}\n<img src="docs/images/taken-back-loan.png" width="680" alt="A loan">` },
+  });
+  assert.deepEqual(result.failures.filter((line) => !BASE.failures.includes(line)), []);
+});
+
 test("fails a code link whose line does not hold the named function", async () => {
   const link = "[`settle`](contracts/covered-escrow/src/lib.rs#L1)";
   await addedFailure(
