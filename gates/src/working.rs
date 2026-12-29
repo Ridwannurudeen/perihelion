@@ -8,8 +8,10 @@
 //! runs the same story through `covered-escrow`.
 
 use covered_escrow::CoveredEscrowClient;
+use issuer_controller::{IssuerController, IssuerControllerClient};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
+use reserve_quote::{Market as QuoteMarket, QuoteError, ReserveQuote, ReserveQuoteClient};
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     vec, Address, Error, IntoVal,
@@ -484,7 +486,7 @@ fn working_partial_liquidation_settles_from_the_deposit() {
 /// auction must be filled by the cover, and Blend will not let the deposit
 /// out while the auction lives (#1212). So the closer fronts the bid:
 /// without a top-up `settle` fails cleanly, and with one the closer gets its
-/// whole top-up back from the deposit, plus the fee. The cash waiting in a
+/// whole top-up back from the deposit, plus 0.10% of the bid it paid. The cash waiting in a
 /// `covered-escrow` pays the bid itself.
 #[test]
 fn working_late_fill_needs_the_closer_to_front_the_bid() {
@@ -511,7 +513,8 @@ fn working_late_fill_needs_the_closer_to_front_the_bid() {
         f.pool.try_submit(&l.id, &l.id, &l.id, &probe),
         Err(Ok(Error::from_contract_error(1212)))
     );
-    let debt = l.cf.usdc_debt(&l.id);
+    let bid = bid_now(f, &l.id);
+    assert!(bid > 0 && bid < 10 * SCALAR_7);
     let stranger = Address::generate(&f.env);
     let topup = 10 * SCALAR_7;
     f.usdc.admin.mint(&stranger, &topup);
@@ -527,11 +530,28 @@ fn working_late_fill_needs_the_closer_to_front_the_bid() {
     assert_eq!(l.escrow.owed(), None);
     assert_eq!(
         f.usdc.token.balance(&stranger),
-        topup + closer_fee(debt, CEILING)
+        topup + closer_fee(bid, CEILING)
     );
     l.escrow.claim();
     assert_eq!(f.gated.token.balance(&l.buyer), 10 * SCALAR_7);
     assert!(f.usdc.token.balance(&l.buyer) > 850 * SCALAR_7);
+}
+
+/// What filling `user`'s live auction costs at this block, in cash, rounded
+/// up as the escrow and Blend round it.
+fn bid_now(f: &Fixture, user: &Address) -> i128 {
+    let auction = f.pool.get_auction(&0, user);
+    let bid = auction.bid.get(f.usdc.id.clone()).unwrap_or(0);
+    let elapsed = (f.env.ledger().sequence() - auction.block) as i128;
+    let scaled = if elapsed <= 200 {
+        bid
+    } else if elapsed >= 400 {
+        0
+    } else {
+        (bid * (400 - elapsed) + 199) / 200
+    };
+    let d_rate = f.pool.get_reserve(&f.usdc.id).data.d_rate;
+    (scaled * d_rate + SCALAR_12 - 1) / SCALAR_12
 }
 
 /// The pool is frozen while an auction of the whole loan is live. Blend
@@ -614,6 +634,333 @@ fn working_pool_loss_reaches_the_deposit() {
     l.escrow.claim();
     assert_eq!(f.usdc.token.balance(&l.buyer), 0);
     assert_eq!(f.gated.token.balance(&l.buyer), COLLATERAL);
+}
+
+/// The NOTE Blend still holds for `user`, in NOTE, rounded up as the escrow
+/// rounds it.
+fn note_kept(f: &Fixture, user: &Address) -> i128 {
+    let reserve = f.pool.get_reserve(&f.note.id);
+    let collateral = f
+        .pool
+        .get_positions(user)
+        .collateral
+        .get(reserve.config.index)
+        .unwrap_or(0);
+    (collateral * reserve.data.b_rate + SCALAR_12 - 1) / SCALAR_12
+}
+
+/// The share price falls to 0.90 and a bidder takes 99% of the auction late,
+/// at half the bid. Nobody fills the rest, and once the auction is stale
+/// Blend deletes it. The debt left, about 429, is far more than the 10 shares
+/// left can carry, so the buyer's cap applies.
+fn partly_liquidated_late(l: &Loan) {
+    let f = &l.cf.f;
+    let e = &f.env;
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&l.id);
+    let bidder = f.approved_holder(0);
+    f.usdc.admin.mint(&bidder, &(2_000 * SCALAR_7));
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &bidder,
+        &bidder,
+        &bidder,
+        &vec![
+            e,
+            f.request(REQ_FILL_USER_LIQUIDATION, &l.id, 99),
+            f.request(REQ_REPAY, &f.usdc.id, 2_000 * SCALAR_7),
+        ],
+    );
+    f.jump_blocks(201);
+    f.set_note_price(0_9000000);
+    f.pool.del_auction(&0, &l.id);
+    assert!(f.pool.try_get_auction(&0, &l.id).is_err());
+}
+
+/// The buyer's cap after a partial liquidation: its cash in proportion to the
+/// shares left, as `settle` computes it.
+fn buyer_cap(f: &Fixture, user: &Address) -> i128 {
+    CEILING * note_kept(f, user) / COLLATERAL
+}
+
+/// After a late partial liquidation the debt left is above the buyer's cap,
+/// so the closer pays the difference. The buyer spends its cap and no more:
+/// the closer's fee may not come out of the cash the cap protects. With the
+/// first escrow the buyer lost its cap and the fee as well.
+#[test]
+fn working_closer_fee_never_takes_cash_the_buyer_cap_protects() {
+    let l = opened(30);
+    let f = &l.cf.f;
+    partly_liquidated_late(&l);
+    pass_days(f, 30);
+    let debt = l.cf.usdc_debt(&l.id);
+    let deposit = l.escrow.deposit();
+    let cap = buyer_cap(f, &l.id);
+    assert!(note_kept(f, &l.id) < COLLATERAL);
+    assert!(debt > cap);
+    let stranger = Address::generate(&f.env);
+    let topup = debt - cap;
+    f.usdc.admin.mint(&stranger, &topup);
+    sign_settle_topup(&l, &stranger, topup);
+    l.escrow.settle(&stranger, &topup);
+    f.env.mock_all_auths();
+    assert_closed(&l);
+    assert_eq!(f.usdc.token.balance(&stranger), 0);
+    assert_eq!(l.escrow.owed(), None);
+    l.escrow.claim();
+    let spent = deposit - f.usdc.token.balance(&l.buyer);
+    assert!(spent >= cap && spent <= cap + 2, "spent {spent} cap {cap}");
+}
+
+/// A bidder takes 99% of the NOTE late, and nobody closes until the bid has
+/// decayed to nothing. The cover then takes the rest of the lot for free, the
+/// debt left goes to Blend's backstop, and the closing repays nothing, so the
+/// closer earns nothing. With the first escrow it took 0.10% of the whole
+/// debt from the buyer.
+#[test]
+fn working_closer_earns_no_fee_on_debt_nobody_repaid() {
+    let l = opened(30);
+    let f = &l.cf.f;
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&l.id);
+    let bidder = f.approved_holder(0);
+    f.usdc.admin.mint(&bidder, &(2_000 * SCALAR_7));
+    f.jump_blocks(300);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &bidder,
+        &bidder,
+        &bidder,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &l.id, 99),
+            f.request(REQ_REPAY, &f.usdc.id, 2_000 * SCALAR_7),
+        ],
+    );
+    f.jump_blocks(101);
+    f.set_note_price(0_9000000);
+    let deposit = l.escrow.deposit();
+    assert!(l.cf.usdc_debt(&l.id) > 400 * SCALAR_7);
+    let stranger = Address::generate(&f.env);
+    sign_settle(&l, &stranger);
+    l.escrow.settle(&stranger, &0);
+    f.env.mock_all_auths();
+    assert_closed(&l);
+    assert_eq!(f.usdc.token.balance(&stranger), 0);
+    assert_eq!(l.escrow.owed(), None);
+    l.escrow.claim();
+    assert_eq!(f.usdc.token.balance(&l.buyer), deposit);
+}
+
+/// Blend values each reserve in its own decimals. With NOTE at 6 decimals,
+/// 1,000 shares are 1,000,000,000 units, and the ceiling is still 855 cash:
+/// Blend lets nobody liquidate an 850 loan on them at 1.00, and lets anyone
+/// at 0.90. The first escrow ignored decimals and said 85.5, so a take-back
+/// of one unit would have let a stranger close a healthy loan.
+#[test]
+fn working_ceiling_uses_each_reserve_decimals() {
+    let cf = CoverFixture::with_working_escrow_note_decimals(6);
+    let f = &cf.f;
+    let shares = 1_000 * 1_000_000;
+    let borrower = f.approved_holder(shares);
+    let buyer = f.approved_holder(0);
+    f.usdc.admin.mint(&buyer, &CEILING);
+    let maturity = f.env.ledger().timestamp() + 30 * DAY;
+    let id = cf.open_loan(&borrower, &buyer, CEILING, maturity);
+    let escrow = WorkingEscrowClient::new(&f.env, &id);
+    assert_eq!(escrow.ceiling(&shares), CEILING);
+    escrow.open(&shares, &LOAN);
+    assert!(!auction_opens(f, &id));
+
+    f.gated.admin.clawback(&id, &1);
+    let stranger = Address::generate(&f.env);
+    f.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &id,
+            fn_name: "settle",
+            args: (stranger.clone(), 0_i128).into_val(&f.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_eq!(
+        escrow.try_settle(&stranger, &0),
+        Err(Ok(contract_error(EscrowError::NotSettleable)))
+    );
+    f.env.mock_all_auths();
+
+    f.set_note_price(0_9000000);
+    assert_eq!(escrow.ceiling(&shares), 769_5000000);
+    assert!(auction_opens(f, &id));
+}
+
+/// After a closing at 100% utilisation the closer's fee waits in Blend. A new
+/// lender brings 0.05 cash. Blend lets out all but a ten-millionth of what it
+/// lends, so `release` pays the closer most of the 0.05 at once. The first
+/// escrow kept a margin of a millionth, 0.09 here, and paid nothing.
+#[test]
+fn working_release_takes_out_what_blend_lets_out() {
+    let l = opened(30);
+    let f = &l.cf.f;
+    drain(&l.cf);
+    f.gated.admin.clawback(&l.id, &COLLATERAL);
+    let stranger = Address::generate(&f.env);
+    sign_settle(&l, &stranger);
+    l.escrow.settle(&stranger, &0);
+    f.env.mock_all_auths();
+    let fee = l.escrow.owed().unwrap().amount;
+    assert_eq!(fee, closer_fee(LOAN, CEILING));
+    let (_, lent) = cash_data(f);
+    assert!(lent / 1_000_000 > 500_000);
+
+    let lender = Address::generate(&f.env);
+    f.usdc.admin.mint(&lender, &500_000);
+    let supply = vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, 500_000)];
+    f.pool.submit(&lender, &lender, &lender, &supply);
+    let still_owed = l.escrow.release();
+    let paid = f.usdc.token.balance(&stranger);
+    assert_eq!(paid + still_owed, fee);
+    assert!(paid >= 500_000 - lent / 10_000_000 - 3, "paid {paid}");
+}
+
+/// At 100% utilisation after a late partial liquidation, the closer pays
+/// exactly the debt above the buyer's cap. Blend nets the repayment against a
+/// withdrawal of the same amount and burns its bTokens rounded up, so the
+/// deposit left can be a stroop or two short. Those stroops are the buyer's:
+/// the closer's exact top-up still closes. The first escrow charged them to
+/// the closer and refused with `TopupTooLow`. The test tries loan ages until
+/// Blend's rounding shows.
+#[test]
+fn working_exact_topup_closes_at_full_utilisation() {
+    let mut rounded = false;
+    for days in 30..46 {
+        let l = opened(30);
+        let f = &l.cf.f;
+        partly_liquidated_late(&l);
+        pass_days(f, days);
+        drain(&l.cf);
+        let debt = l.cf.usdc_debt(&l.id);
+        let deposit = l.escrow.deposit();
+        let cap = buyer_cap(f, &l.id);
+        assert!(debt > cap);
+        let stranger = Address::generate(&f.env);
+        let topup = debt - cap;
+        f.usdc.admin.mint(&stranger, &topup);
+        sign_settle_topup(&l, &stranger, topup);
+        let closed = l.escrow.try_settle(&stranger, &topup);
+        f.env.mock_all_auths();
+        assert!(closed.is_ok(), "{days} days: {closed:?}");
+        assert_closed(&l);
+        assert_eq!(f.usdc.token.balance(&stranger), 0);
+        let left = l.escrow.deposit() + f.usdc.token.balance(&l.id);
+        assert!(deposit - left >= cap && deposit - left <= cap + 2);
+        if deposit - left > cap {
+            rounded = true;
+            break;
+        }
+    }
+    assert!(rounded, "Blend's rounding did not show at any age tried");
+}
+
+/// Checks finding 5 of the review, which does not hold: the issuer takes back
+/// one stroop of shares in a frozen pool. That alone lets no stranger close.
+/// When the price then dips 0.6%, the escrow's rule lets strangers close, but
+/// so does Blend's own: Blend opens a liquidation auction in a frozen pool
+/// too, and a live auction lets anyone `settle`. The take-back rule adds no
+/// closing Blend forbids.
+#[test]
+fn working_tiny_take_back_in_a_frozen_pool_adds_no_closing_blend_forbids() {
+    let l = opened(30);
+    let f = &l.cf.f;
+    f.gated.admin.clawback(&l.id, &1);
+    set_backstop_status(&l.cf, FROZEN);
+    assert_eq!(f.pool.get_config().status, FROZEN);
+    f.set_note_price(SCALAR_7);
+    let stranger = Address::generate(&f.env);
+    sign_settle(&l, &stranger);
+    assert_eq!(
+        l.escrow.try_settle(&stranger, &0),
+        Err(Ok(contract_error(EscrowError::NotSettleable)))
+    );
+    f.env.mock_all_auths();
+
+    f.set_note_price(0_9940000);
+    let debt = l.cf.usdc_debt(&l.id);
+    assert!(l.escrow.ceiling(&COLLATERAL) < debt);
+    assert!(auction_opens(f, &l.id));
+    assert!(f.pool.try_get_auction(&0, &l.id).is_ok());
+}
+
+/// A paid buyer contract (`reserve-quote`) is the buyer. The borrower repays
+/// at 100% utilisation, so 150 of the 1,000 deposit stays in Blend. The quote
+/// passes on the 850 the escrow sent it. Once a lender brings cash, the
+/// quote's `release` alone still finds nothing, because it asks the escrow
+/// only when the escrow holds cash or shares. Anyone may call the escrow's
+/// `release` first; then the quote collects the 150.
+#[test]
+fn working_reserve_quote_collects_after_the_escrow_release() {
+    let cf = CoverFixture::with_working_escrow();
+    let f = &cf.f;
+    let e = &f.env;
+    let borrower = f.approved_holder(COLLATERAL);
+    let provider = Address::generate(e);
+    let controller_id = e.register(IssuerController, (f.admin.clone(), f.gated.id.clone()));
+    f.gated.admin.set_admin(&controller_id);
+    let controller = IssuerControllerClient::new(e, &controller_id);
+    controller.approve_cover(&cf.cover_id);
+    let reserve = 1_000 * SCALAR_7;
+    let premium = 17 * SCALAR_7;
+    f.usdc.admin.mint(&provider, &reserve);
+    let now = e.ledger().timestamp();
+    let quote_id = e.register(
+        ReserveQuote,
+        (
+            QuoteMarket {
+                cover: cf.cover_id.clone(),
+                controller: controller_id.clone(),
+                pool: f.pool.address.clone(),
+                gated: f.gated.id.clone(),
+                note: f.note.id.clone(),
+                asset: f.usdc.id.clone(),
+            },
+            provider.clone(),
+            borrower.clone(),
+            COLLATERAL,
+            LOAN,
+            reserve,
+            now + DAY,
+            now + 30 * DAY,
+            premium,
+            LOAN - premium,
+        ),
+    );
+    let quote = ReserveQuoteClient::new(e, &quote_id);
+    controller.set_authorized(&quote_id, &true);
+    let escrow_id = escrow_address(e, &cf.cover_id, &quote_id, 0);
+    quote.draw(&COLLATERAL, &LOAN, &escrow_id);
+    let escrow = WorkingEscrowClient::new(e, &escrow_id);
+    assert_eq!(escrow.deposit(), reserve);
+
+    drain(&cf);
+    f.usdc.admin.mint(&borrower, &premium);
+    escrow.repay(&LOAN);
+    assert_eq!(escrow.deposit(), reserve - LOAN);
+    quote.release();
+    assert_eq!(f.usdc.token.balance(&provider), premium + LOAN);
+
+    new_lender(f);
+    assert_eq!(
+        quote.try_release(),
+        Err(Ok(Error::from_contract_error(
+            QuoteError::NothingToRelease as u32
+        )))
+    );
+    assert_eq!(escrow.release(), 0);
+    quote.release();
+    assert_eq!(f.usdc.token.balance(&provider), premium + reserve);
+    assert_eq!(escrow.deposit(), 0);
+    assert_eq!(f.usdc.token.balance(&escrow_id), 0);
 }
 
 /// The share price at which `ceiling` says the debt passes the shares' limit

@@ -23,7 +23,7 @@ proptest! {
         c in 0i128..=SCALAR_7,
         l in 0i128..=SCALAR_7,
     ) {
-        let up = ceiling_of(collateral, note, cash, c, l);
+        let up = ceiling_of(collateral, note, cash, 7, 7, c, l);
         let down = floor_ceiling(collateral, note, cash, c, l);
         prop_assert!(up >= down);
         prop_assert!(up <= down + 3);
@@ -47,11 +47,30 @@ proptest! {
         c in 0i128..=SCALAR_7,
         l in 0i128..=SCALAR_7,
     ) {
-        let base = ceiling_of(collateral, note, cash, c, l);
-        prop_assert!(ceiling_of(collateral + extra, note, cash, c, l) >= base);
-        prop_assert!(ceiling_of(collateral, note + rise, cash, c, l) >= base);
+        let base = ceiling_of(collateral, note, cash, 7, 7, c, l);
+        prop_assert!(ceiling_of(collateral + extra, note, cash, 7, 7, c, l) >= base);
+        prop_assert!(ceiling_of(collateral, note + rise, cash, 7, 7, c, l) >= base);
     }
 
+    /// Blend values each reserve in its own decimals: a NOTE unit at 6
+    /// decimals is worth ten at 7, and one at 8 a tenth, and cash at 18
+    /// decimals counts each 7-decimal unit as 10^11.
+    #[test]
+    fn ceiling_follows_each_reserve_decimals(
+        collateral in 0i128..100_000_000 * SCALAR_7,
+        note in 1i128..10 * SCALAR_14,
+        cash in SCALAR_14 / 2..2 * SCALAR_14,
+        c in 0i128..=SCALAR_7,
+        l in 0i128..=SCALAR_7,
+    ) {
+        let seven = ceiling_of(collateral, note, cash, 7, 7, c, l);
+        prop_assert_eq!(ceiling_of(collateral, note, cash, 6, 7, c, l), ceiling_of(collateral * 10, note, cash, 7, 7, c, l));
+        prop_assert_eq!(ceiling_of(collateral * 10, note, cash, 8, 7, c, l), seven);
+        let wide = ceiling_of(collateral, note, cash, 7, 18, c, l);
+        let down = floor_ceiling(collateral, note, cash, c, l);
+        prop_assert!(wide >= down * 100_000_000_000);
+        prop_assert!(wide <= seven * 100_000_000_000);
+    }
     /// The fee is never negative, never above the spare cash and never above
     /// ten basis points of the debt.
     #[test]

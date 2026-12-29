@@ -684,6 +684,24 @@ impl<'a> CoverFixture<'a> {
         )
     }
 
+    /// The working-cash market with NOTE at `note_decimals`, listed in Blend at
+    /// the same decimals. The shares and the cash keep 7.
+    pub fn with_working_escrow_note_decimals(note_decimals: u32) -> CoverFixture<'a> {
+        Self::build_with_note_decimals(
+            0,
+            1,
+            Some(0),
+            None,
+            true,
+            Guard::Market,
+            false,
+            CASH_C_FACTOR,
+            None,
+            WORKING_ESCROW_WASM,
+            note_decimals,
+        )
+    }
+
     fn build(
         note_util: u32,
         note_max_util: u32,
@@ -695,6 +713,34 @@ impl<'a> CoverFixture<'a> {
         cash_c_factor: u32,
         make_cash: Option<fn(&Env, &Address) -> Asset<'a>>,
         escrow_wasm: &[u8],
+    ) -> CoverFixture<'a> {
+        Self::build_with_note_decimals(
+            note_util,
+            note_max_util,
+            note_l_factor,
+            pre_handover_note_l_factor,
+            handover,
+            guard,
+            snapshots,
+            cash_c_factor,
+            make_cash,
+            escrow_wasm,
+            7,
+        )
+    }
+
+    fn build_with_note_decimals(
+        note_util: u32,
+        note_max_util: u32,
+        note_l_factor: Option<u32>,
+        pre_handover_note_l_factor: Option<u32>,
+        handover: bool,
+        guard: Guard,
+        snapshots: bool,
+        cash_c_factor: u32,
+        make_cash: Option<fn(&Env, &Address) -> Asset<'a>>,
+        escrow_wasm: &[u8],
+        note_decimals: u32,
     ) -> CoverFixture<'a> {
         let mut e = Env::default();
         if !snapshots {
@@ -805,7 +851,7 @@ impl<'a> CoverFixture<'a> {
             (
                 cover_id.clone(),
                 pool_id.clone(),
-                7u32,
+                note_decimals,
                 String::from_str(&e, "Note"),
                 String::from_str(&e, "NOTE"),
             ),
@@ -836,6 +882,7 @@ impl<'a> CoverFixture<'a> {
         pool.set_reserve(&usdc.id);
         let mut note_config = reserve_config(1, 0_9000000, 0, note_max_util);
         note_config.util = note_util;
+        note_config.decimals = note_decimals;
         if let Some(l_factor) = note_l_factor {
             note_config.l_factor = l_factor;
             pool.queue_set_reserve(&note.id, &note_config);
