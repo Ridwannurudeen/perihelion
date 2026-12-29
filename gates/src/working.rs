@@ -963,6 +963,32 @@ fn working_reserve_quote_collects_after_the_escrow_release() {
     assert_eq!(f.usdc.token.balance(&escrow_id), 0);
 }
 
+/// Blend lends at most 95% of the cash reserve (`max_util`). A deposit of
+/// 855 for a loan of 850 lends out 99.4% of itself, so in a pool already 95%
+/// lent `open` is refused, and other lenders must bring about 39.74 more: per
+/// dollar lent the pool needs 1 / 0.95 = 1.053 of cash, not 855 / 850 = 1.006.
+/// With 39 more it is still refused, with 40 it opens.
+#[test]
+fn working_open_in_a_pool_at_its_lending_limit_needs_other_lenders_cash() {
+    let l = funded(CEILING, 30);
+    let f = &l.cf.f;
+    busy(f, 95);
+    let (supplied, lent) = cash_data(f);
+    assert!(lent * 100 <= supplied * 95 && lent * 100 > supplied * 95 - supplied / 1_000);
+    assert!(l.escrow.try_open(&COLLATERAL, &LOAN).is_err());
+    let lend = |amount: i128| {
+        let lender = Address::generate(&f.env);
+        f.usdc.admin.mint(&lender, &amount);
+        let supply = vec![&f.env, f.request(REQ_SUPPLY, &f.usdc.id, amount)];
+        f.pool.submit(&lender, &lender, &lender, &supply);
+    };
+    lend(39 * SCALAR_7);
+    assert!(l.escrow.try_open(&COLLATERAL, &LOAN).is_err());
+    lend(SCALAR_7);
+    l.escrow.open(&COLLATERAL, &LOAN);
+    assert_eq!(l.escrow.deposit(), CEILING);
+}
+
 /// The share price at which `ceiling` says the debt passes the shares' limit
 /// is where Blend starts to accept a liquidation auction.
 fn check_ceiling_against_blend(price: i128) {
