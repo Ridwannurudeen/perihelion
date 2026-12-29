@@ -867,6 +867,15 @@ export function fromApiEvent(event: Api.EventResponse): EventEnvelope {
 
 const MAX_EVENT_FILTER_CONTRACTS = 5;
 
+/**
+ * Ledgers left between the RPC's oldest kept ledger and the first event read.
+ * The RPC keeps a moving window, and a collection that starts at its oldest
+ * ledger loses that window's first ledgers before it reads them: on testnet a
+ * collection takes a few minutes and the window moves about one ledger every
+ * five seconds. 720 ledgers is about an hour of testnet ledgers.
+ */
+const EVENT_RETENTION_HEADROOM = 720;
+
 interface EventFetchResult {
   events: EventEnvelope[];
   warnings: string[];
@@ -1144,9 +1153,12 @@ async function collectReconciliationOnce(
   const cutoffLedger = snapshot.ledger;
   const warnings: string[] = [];
   const eventMissingEvidence: string[] = [];
+  const eventStart =
+    health.oldestLedger > 1 ? health.oldestLedger + EVENT_RETENTION_HEADROOM : 1;
+  const eventHealth = { ...health, oldestLedger: eventStart };
   if (health.oldestLedger > 1) {
     warnings.push(
-      `RPC event retention starts at ledger ${health.oldestLedger}; events before that ledger may be unavailable`,
+      `RPC event retention starts at ledger ${health.oldestLedger}; events are read from ledger ${eventStart}, so events before that ledger are not read`,
     );
   }
   const discoveryProbe = createLedgerProbe(observe);
@@ -1369,7 +1381,7 @@ async function collectReconciliationOnce(
   }
   const coverEscrowEvents = await fetchEvents(
     server,
-    health,
+    eventHealth,
     [params.cover, ...escrowIds],
     cutoffLedger,
     observe,
@@ -1377,13 +1389,13 @@ async function collectReconciliationOnce(
   warnings.push(...coverEscrowEvents.warnings);
   const gatedEvents = await fetchEvents(
     server,
-    health,
+    eventHealth,
     [params.gated],
     cutoffLedger,
     observe,
   );
   warnings.push(...gatedEvents.warnings);
-  const cashEvents = await fetchEvents(server, health, [cash], cutoffLedger, observe);
+  const cashEvents = await fetchEvents(server, eventHealth, [cash], cutoffLedger, observe);
   warnings.push(...cashEvents.warnings);
   const escrowIdSet = new Set(escrowIds);
   const coverEvents: CoverEvent[] = [];
@@ -1585,7 +1597,7 @@ async function collectReconciliationOnce(
     contracts: { cover: params.cover, pool: params.pool, gated: params.gated, note, cash },
     snapshot,
     collection: { startLedger: snapshot.ledger, cutoffLedger, endLedger },
-    health: { oldestLedger: health.oldestLedger, latestLedger: health.latestLedger },
+    health: { oldestLedger: eventStart, latestLedger: health.latestLedger },
     eventWarnings: [...new Set(warnings)],
     eventMissingEvidence,
     cover: {

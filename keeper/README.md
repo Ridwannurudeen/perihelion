@@ -495,11 +495,15 @@ credentials are stripped: `rpcUrl` is written as its origin only.
 Before any contract call the collection checks that the deployment's cover and
 pool exist on the ledger, and stops with the missing contract's name if not
 (for example `deployments/testnet.json`, whose cover was predicted for the
-older pool but never deployed). If the RPC's event retention moves past the
-requested start ledger during a long collection, the event read carries on
-from the RPC's oldest ledger, adds an `RPC event retention moved to ledger ...`
-warning naming the ledgers it could not read, and the report is marked
-incomplete.
+older pool but never deployed). Event reads start 720 ledgers (about an hour
+on testnet) after the RPC's oldest kept ledger, because the RPC keeps a moving
+window and a collection that started at its oldest ledger would lose that
+window's first ledgers before reading them. The report's `eventWindow` starts
+at that ledger, and the `RPC event retention starts at ledger ...` warning
+names both ledgers. If retention still moves past ledgers before they are read,
+the event read carries on from the RPC's oldest ledger, adds an
+`RPC event retention moved to ledger ...` warning naming the ledgers it could
+not read, and the report is marked incomplete.
 A holder account with no GATED trustline is read as holding no GATED and not
 authorized, with a coverage note, instead of as a failed read.
 
@@ -571,7 +575,10 @@ prefix.
 
 `coverage.complete` is true only when the report is consistent, has no
 warnings other than the informational `RPC event retention starts at ledger ...`
-warning, and has no `missingEvidence`. Warnings and missing evidence that make
+warning, and has no `missingEvidence`. Complete means complete within
+`eventWindow`: events before its first ledger are not read, and the report
+notices them only when they leave a gap it checks for, such as a loan with no
+deposit event. Warnings and missing evidence that make
 a report incomplete include:
 
 - event-traversal warnings: the RPC latest ledger is behind the cutoff, the RPC

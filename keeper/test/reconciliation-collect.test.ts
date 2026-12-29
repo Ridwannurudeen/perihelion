@@ -1025,6 +1025,44 @@ describe("reconciliation CLI collection pipeline", () => {
     );
   });
 
+  it("starts the event read an hour of ledgers after the RPC's oldest so a slow run loses none", async () => {
+    const holder = account(3013);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.noteBalance = (id) => (id === holder ? ONE * 5n : 0n);
+    wireServerMocks();
+    mocks.getHealth.mockImplementation(() => ({
+      status: "healthy",
+      oldestLedger: 1_000,
+      latestLedger: mocks.ledger.latest,
+      ledgerRetentionWindow: 24_000,
+      latestLedgerCloseTime: "1797693747",
+      oldestLedgerCloseTime: "1797690000",
+    }));
+    // By the first event read the RPC has dropped ten more ledgers.
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      if (request.startLedger !== undefined && request.startLedger < 1_010) {
+        throw {
+          code: -32600,
+          message: "startLedger must be within the ledger range: 1010 - 25000",
+        };
+      }
+      return eventResponse([], cursorFor(mocks.ledger.latest));
+    });
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const starts = mocks.eventCalls
+      .map((call) => call.startLedger)
+      .filter((ledger): ledger is number => ledger !== undefined);
+    expect(Math.min(...starts)).toBe(1_720);
+    expect(report.coverage.eventWindow.oldestLedger).toBe(1_720);
+    expect(report.coverage.warnings).toEqual([
+      "RPC event retention starts at ledger 1000; events are read from ledger 1720, so events before that ledger are not read",
+    ]);
+    expect(report.coverage.complete).toBe(true);
+  });
+
   it("marks coverage inconsistent when values keep changing across retries", async () => {
     const holder = account(3002);
     mocks.ledger = { latest: 25_001, tx: 25_000 };
