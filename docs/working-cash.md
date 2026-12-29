@@ -2,7 +2,7 @@
 
 The buyer's locked cash normally waits in the escrow and earns nothing. This page records a test escrow, `contracts/working-escrow`, that puts the buyer's cash into the same Blend pool as an ordinary deposit and uses that deposit to repay the debt when the loan closes. The existing contracts are unchanged; a cover deployed with this escrow's code runs a market of these loans.
 
-**Status: test branch only. Local tests against Blend's pinned contract files. Not part of the released contracts, and it does not merge without the owner's approval.**
+**Status: test branch only. Local tests against Blend's pinned contract files, and two loans on public testnet on 29 December 2026 in a practice market of our own. Not part of the released contracts, and it does not merge without the owner's approval.**
 
 ## What changes
 
@@ -33,6 +33,20 @@ Each case is a test in `gates/src/working.rs` and runs the pinned Blend files. 1
 
 The 64-loan row is the property test; the ceiling check above is the other one. Unit and property tests of the ceiling and the fee are in `contracts/working-escrow` (`cargo test -p working-escrow`). Run the gate tests with `cargo test -p gates working::`.
 
+## Two loans on testnet
+
+On 29 December 2026 we deployed a practice market whose cover runs this escrow (`MARKET=working NETWORK=testnet bash scripts/open/deploy.sh`), and ran two loans in it with `NETWORK=testnet bash scripts/open/working-loans.sh`. Each loan pledged 10,000 test shares, borrowed 8,000 test dollars and locked 10,000, due in a day. The market is in [`deployments/working.json`](../deployments/working.json) and the loans, with every transaction, in [`deployments/working-loans.json`](../deployments/working-loans.json). The app shows the market at `/app?market=working`, a page of its own that the menu does not link.
+
+| Loan | Result |
+|---|---|
+| All the shares were [taken back](https://stellar.expert/explorer/testnet/tx/698fb597ac76b86d089552bd00ec35a761c7bcff45483bd278abdffe061969d0) at 13:15:36 UTC, 85 seconds after the [draw](https://stellar.expert/explorer/testnet/tx/5b98a5791854a6cb8419badf91bd25ee855ad164cade6e30abe94fe877487b0b) | 40 seconds later a third account [closed it](https://stellar.expert/explorer/testnet/tx/7ae693977b030ecfbac483a6aad06cf810e75978b5f7dd6ae8f6aaa165e701cf) with no money of its own, almost a day before it was due, and was paid a fee of 8.0000003. The deposit of 10,000 paid the debt; nothing was left in the pool. The buyer [collected](https://stellar.expert/explorer/testnet/tx/6e06a5569cabb4f9c5df2d9321233ea6c3422054b75ee79616235fd01d9ef7c6) 1,991.9996819 and no shares. |
+| The borrower [repaid](https://stellar.expert/explorer/testnet/tx/5ed3804c307215a9b76cf4e9f9e52180a1b8d4adf10284f0e44d6c81099537c6) at 14:18:36 UTC, an hour after the [draw](https://stellar.expert/explorer/testnet/tx/dd605d5546cb0899110e65dafbd933c06ea1194a62ce5e45ad6ca01183f88801) | The buyer [collected](https://stellar.expert/explorer/testnet/tx/23125bf28b3fea75af5dcb853514896a91683a68b8d54827934e22db420f79aa) 10,000.0000040. |
+
+**Why the second loan earned almost nothing.** The practice pool also holds 20,000,000 test dollars that our desk lent it when the market was set up, so one 8,000 loan used about 0.04% of it, and Blend's rates at that use are close to zero. The rates in the table above come from the test pool at 80% lent, not from testnet.
+
+What we set ourselves: every account, the shares, the test dollars, the price of 1.00 and the desk that stands in for the issuer. The borrower asked for the take-back and the desk carried it out. The closer needed a trustline for the test dollar to be paid; the script adds one first.
+
+**A first deployment found a fault.** The market deployed first that day (its record is `deployments/working.json` as of commit `dd5861f`) ran an escrow that paid the closer's fee with an ordinary transfer. Its closer had no trustline for the test dollar, and every closing it tried was refused in simulation with error 13 of the cash token, its missing-trustline error; nothing was sent. The same test run against that escrow file fails with the same error. Its one loan, whose shares were taken back, is still open there. The escrow now owes such a fee instead (`working_closer_without_a_trustline_is_owed_its_fee`), and the market above was deployed again with it.
 ## What the numbers say
 
 The panel's figures were "about 11.1% to 7.4% a year" for the borrower and "2.26 to 1.25" in cash per USDC lent. We checked them.
@@ -64,6 +78,6 @@ The rates come from the test pool's settings (`gates/src/fixture.rs`), not from 
 
 ## Limits
 
-- Local tests only, on our own test pool. The rates depend on its settings.
+- Local tests and two testnet loans, all on pools of our own. The rates depend on the pool's settings and use; on testnet our own large deposit kept them near zero.
 - It is a test contract on a test branch. It has had no review apart from these tests.
 - The 0.10% fee is a choice, not a measured incentive.
