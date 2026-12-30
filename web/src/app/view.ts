@@ -328,6 +328,8 @@ export interface Viewer {
   me: Address | null;
   program: Address;
   now: number;
+  /** The market's locked cash is a deposit in the pool, and its escrow lets anyone close once the shares are taken back. */
+  working: boolean;
 }
 
 export type Role = "borrower" | "backer" | "other";
@@ -384,6 +386,26 @@ export const closedEarlyByViewer = (loan: Loan, { me, now }: Viewer, history: Hi
     ));
 
 export const isDue = (loan: Loan, now: number) => loan.state === "open" && now >= loan.maturity;
+
+/**
+ * Anyone may close an open loan once it is due. The working escrow also lets anyone
+ * close it once the shares are taken back: those left no longer back the debt.
+ */
+export const anyoneMayClose = (loan: Loan, { now, working }: Pick<Viewer, "now" | "working">) =>
+  isDue(loan, now) || (working && loan.state === "open" && loan.shareState === "taken-back");
+
+/** The words of the Back a loan tab about the locked cash and the loans anyone may close, on this market. */
+export const backWords = (working: boolean) =>
+  working
+    ? { waits: text.working.waits, waitsLink: text.working.waitsLink, dueList: text.working.dueList, dueNote: text.working.dueNote }
+    : { waits: text.back.waits, waitsLink: text.back.waitsLink, dueList: text.back.dueList, dueNote: text.back.dueNote };
+
+/** What each of the issuer's orders does, on this market. */
+export const issuerOrders = (working: boolean): readonly { name: string; text: string }[] =>
+  working ? [...text.issuer.orders.slice(0, -1), text.working.then] : text.issuer.orders;
+
+/** What the page says once a visitor closed a loan it has no part in. */
+export const closedOtherText = (working: boolean) => (working ? text.working.closeOther : text.done.closeOther);
 const hasLapsed = (loan: Loan, now: number) => loan.state === "waiting" && now > loan.drawBy;
 
 function interestSoFar({ debt, loan }: Loan): string {
@@ -563,13 +585,23 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
         : { label: text.row.dueIn, value: `${countdown(loan.maturity - now)} (${clockTime(loan.maturity, now)})` },
     ];
     const box = frozen || taken ? null : { take: true };
+    // On the working market a take-back lets anyone close at once, not only once the loan is due.
+    const takenEarly = viewer.working && taken && !due;
     if (role === "other")
       return {
         ...base,
         title: text.loan.stranger,
-        text: text.loan.strangerText,
+        text: takenEarly
+          ? text.working.strangerTaken
+          : viewer.working
+            ? text.working.strangerText
+            : text.loan.strangerText,
         rows,
-        main: due ? { action: "close", label: text.act.closeDue } : null,
+        main: due
+          ? { action: "close", label: text.act.closeDue }
+          : takenEarly
+            ? { action: "close", label: text.working.closeTaken }
+            : null,
       };
     if (role === "borrower")
       return {
@@ -591,11 +623,14 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
         second: frozen ? lift : taken ? null : due ? pay : null,
         freeze: box,
       };
+    const ours = loan.borrower === program;
     const main: Button | null = due
       ? pay
-      : loan.borrower === program
+      : ours
         ? { action: "repayProgramLoan", label: text.act.repayProgram }
-        : null;
+        : takenEarly
+          ? pay
+          : null;
     const dueAt = clockTime(loan.maturity, now);
     return {
       ...base,
@@ -604,13 +639,17 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
         frozen ? text.loan.frozenText(locked) : taken ? text.loan.takenText(locked) : text.loan.earned(money(loan.fee)),
         due
           ? text.loan.due
-          : loan.borrower === program
-            ? text.loan.programOpen(dueAt)
-            : text.loan.personOpen(dueAt),
+          : takenEarly
+            ? ours
+              ? text.working.programTaken
+              : text.working.takenOpen
+            : ours
+              ? text.loan.programOpen(dueAt)
+              : text.loan.personOpen(dueAt),
       ].join(" "),
       rows,
       main,
-      second: frozen ? lift : null,
+      second: frozen ? lift : takenEarly && ours ? pay : null,
       freeze: box,
     };
   }
@@ -838,14 +877,14 @@ export function borrowStage(snapshot: Snapshot, putAway: ReadonlySet<Address>): 
 export function backStage(snapshot: Snapshot, putAway: ReadonlySet<Address>) {
   const me = snapshot.account?.address ?? null;
   const backed = snapshot.mine.filter((loan) => loan.backer === me);
-  const viewer = { me, program: snapshot.program, now: snapshot.now };
+  const viewer = { me, program: snapshot.program, now: snapshot.now, working: snapshot.working };
   const live = backed.filter((loan) => !loanCard(loan, viewer).settled);
   const newest = backed[0];
   return {
     live,
     last: newest && !live.includes(newest) && !putAway.has(newest.escrow) ? newest : null,
     asks: snapshot.asks,
-    due: snapshot.recent.filter((loan) => isDue(loan, snapshot.now) && roleIn(loan, me) === "other"),
+    due: snapshot.recent.filter((loan) => anyoneMayClose(loan, viewer) && roleIn(loan, me) === "other"),
   };
 }
 

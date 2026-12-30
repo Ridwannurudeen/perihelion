@@ -228,7 +228,7 @@ function Welcome() {
       </div>
       <figure className="app-example">
         <figcaption>{text.EXAMPLE_CAPTION}</figcaption>
-        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0 }} />
+        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0, working: false }} />
       </figure>
     </header>
   );

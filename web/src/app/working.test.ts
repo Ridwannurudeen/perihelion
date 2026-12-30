@@ -6,9 +6,10 @@ import { opensPracticeApp, wantsWorking } from "./available";
 import * as text from "./copy";
 import { WorkingNote } from "./PracticeApp";
 import recorded from "../../test-fixtures/working-closings.testnet.json";
-import type { Loan } from "./chain-types";
+import type { Loan, Snapshot } from "./chain-types";
 import { closingFrom } from "./closings";
-import { dollars, loanCard, mapOf, money } from "./view";
+import { FAKE_LIMITS } from "./fake-chain";
+import { backStage, backWords, closedOtherText, dollars, issuerOrders, loanCard, mapOf, money } from "./view";
 
 describe("the working-cash page", () => {
   it("is asked for by name and by nothing else", () => {
@@ -73,7 +74,7 @@ function recordedLoan(name: "a" | "b", shareState: Loan["shareState"]): Loan {
   };
 }
 
-const viewer = { me: BACKER, program: "CPROGRAM", now: 1_798_560_000 };
+const viewer = { me: BACKER, program: "CPROGRAM", now: 1_798_560_000, working: true };
 
 describe("the two recorded loans of the working-cash market", () => {
   it("shows loan A, closed from the deposit after a take-back, with its whole debt paid and the closer's fee", () => {
@@ -132,5 +133,80 @@ describe("the two recorded loans of the working-cash market", () => {
     // A single stroop left in the pool still leaves the rest collectable.
     const dust = { ...repaid, inPool: 1n };
     expect(loanCard(dust, viewer).main).toEqual({ action: "collectBacking", label: text.loan.collectCash(dollars(10_000n * U - 1n)) });
+  });
+});
+
+describe("what the working-cash page says about its own loans", () => {
+  const main = { ...viewer, working: false };
+  const STRANGER = "GSTRANGER";
+  /** An open loan whose shares the fund took back, an hour before it is due. */
+  const taken: Loan = {
+    ...recordedLoan("a", "taken-back"),
+    state: "open",
+    ending: null,
+    paid: null,
+    closerFee: 0n,
+    debt: 8_000n * U,
+    maturity: viewer.now + 3_600,
+  };
+
+  it("lets anyone close a loan at once after a take-back, and says the closer earns a fee", () => {
+    const stranger = loanCard(taken, { ...viewer, me: STRANGER });
+    expect(stranger.main).toEqual({ action: "close", label: text.working.closeTaken });
+    expect(stranger.text).toBe(text.working.strangerTaken);
+    const backer = loanCard(taken, viewer);
+    expect(backer.main).toEqual({ action: "close", label: text.act.close });
+    expect(backer.text).toBe(`${text.loan.takenText(money(taken.reserve))} ${text.working.takenOpen}`);
+    // Our program's loan: the backer can have the program repay, or close it now.
+    const ours = loanCard({ ...taken, borrower: viewer.program, quote: null }, viewer);
+    expect(ours.main?.action).toBe("repayProgramLoan");
+    expect(ours.second).toEqual({ action: "close", label: text.act.close });
+    expect(ours.text).toContain(text.working.programTaken);
+    // A due loan names the fee too.
+    const due = loanCard({ ...taken, shareState: "free", maturity: viewer.now }, { ...viewer, me: STRANGER });
+    expect(due.text).toBe(text.working.strangerText);
+    expect(due.main?.action).toBe("close");
+  });
+
+  it("lists a taken-back loan with those anyone may close", () => {
+    const snapshot: Snapshot = {
+      now: viewer.now,
+      program: viewer.program,
+      working: true,
+      limits: FAKE_LIMITS,
+      pool: { supplied: 0n, borrowed: 0n },
+      account: null,
+      mine: [],
+      asks: [],
+      recent: [taken],
+    };
+    expect(backStage(snapshot, new Set()).due).toEqual([taken]);
+    expect(backStage({ ...snapshot, working: false }, new Set()).due).toEqual([]);
+  });
+
+  it("keeps the main app's rule on the main app: only the borrower before the loan is due", () => {
+    const stranger = loanCard(taken, { ...main, me: STRANGER });
+    expect(stranger.main).toBeNull();
+    expect(stranger.text).toBe(text.loan.strangerText);
+    expect(loanCard(taken, main).main).toBeNull();
+    expect(loanCard(taken, main).text).toContain("Nothing to do until it is due.");
+  });
+
+  it("says the locked cash earns, the closer earns a fee, and a take-back lets anyone close", () => {
+    const words = backWords(true);
+    expect(words.waits).toBe(text.working.waits);
+    expect(Object.values(words).join(" ")).not.toMatch(/does not grow|only the network fee/);
+    expect(words.dueNote).toContain("0.10%");
+    expect(closedOtherText(true)).not.toMatch(/only the network fee/);
+    expect(closedOtherText(true)).toContain("0.10%");
+    const orders = issuerOrders(true);
+    expect(orders.map(({ name }) => name)).toEqual(text.issuer.orders.map(({ name }) => name));
+    const then = orders[orders.length - 1]!.text;
+    expect(then).not.toMatch(/Everyone else can once the loan is due/);
+    expect(then).toContain("After a take-back, so can anyone else");
+    // The main app keeps its own words.
+    expect(backWords(false).waits).toBe(text.back.waits);
+    expect(issuerOrders(false)).toBe(text.issuer.orders);
+    expect(closedOtherText(false)).toBe(text.done.closeOther);
   });
 });

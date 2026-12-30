@@ -295,7 +295,7 @@ export function MarketProvider({
     return {
       chain,
       snapshot: { ...snapshot, now },
-      viewer: { me: snapshot.account?.address ?? null, program: snapshot.program, now },
+      viewer: { me: snapshot.account?.address ?? null, program: snapshot.program, now, working: snapshot.working },
       signedIn: chain.kind !== null && snapshot.account !== null,
       history,
       busy: busy && { ...busy, seconds: Math.floor((Date.now() - pressedAt) / 1000) },

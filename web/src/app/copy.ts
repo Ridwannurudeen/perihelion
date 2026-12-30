@@ -28,6 +28,26 @@ export const working = {
   lead: "On this test market the cash a buyer locks does not wait idle. It goes into the same lending pool as a deposit and earns the pool's rate while the loan is open. When the loan closes, the deposit pays what is owed and the buyer gets the rest. It is an optional test beside the main app, with its own contract, shares, dollars and pool.",
   risk: "What the buyer gives up: its deposit is part of the pool, so a loss in the pool reaches it like any lender's. The deposit can then fall below the debt, and unless somebody adds the difference the lenders can be left short. While every dollar in the pool is lent out, the part above the debt waits until a lender brings cash, and somebody may have to bring cash first to close a loan during a pool freeze.",
   back: { text: "Back to the main app", href: "/app" },
+  /** Where this market's loans behave differently from the main app's, the page says so. */
+  waits: "While the loan is open, the cash you lock here is a deposit in the lending pool and earns the pool's rate.",
+  waitsLink: "Other ways locked cash can earn",
+  dueList: "Past due or taken back: anyone may close these",
+  dueNote:
+    "Close a loan you have no part in. The locked cash pays the lenders, and you earn up to 0.10% of the debt it repays, from the buyer's cash above the debt. You pay the network fee, in test XLM.",
+  strangerText:
+    "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them, and you earn up to 0.10% of the debt from the buyer's cash above it. You pay the network fee, in test XLM.",
+  strangerTaken:
+    "The fund took its shares back, so on this market anyone may close it now. The locked cash pays the lenders, and you earn up to 0.10% of the debt from the buyer's cash above it. You pay the network fee, in test XLM.",
+  closeTaken: "Close this loan",
+  takenOpen: "On this market anyone may close it now, you too: the locked cash pays the lenders.",
+  programTaken:
+    "Have our program repay, or close it now with your locked cash and see what a buyer risks. On this market anyone else may close it too.",
+  closeOther:
+    "You closed someone else's loan. The locked cash paid. Your fee, up to 0.10% of the debt, came from the buyer's cash above it, or waits in the pool until it has cash.",
+  then: {
+    name: "Then",
+    text: "The borrower can let the locked cash pay at once. After a take-back, so can anyone else on this market; after a freeze, everyone else waits until the loan is due. That cash pays this loan's debt, frozen or taken back.",
+  },
 } as const;
 
 export const TABS = {

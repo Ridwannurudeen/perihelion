@@ -432,6 +432,7 @@ export function createFakeChain(
     blank: () => ({
       now: Math.floor(Date.now() / 1000),
       program: newState().program,
+      working: false,
       limits: FAKE_LIMITS,
       pool: { supplied: 0n, borrowed: 0n },
       account: null,
@@ -463,6 +464,7 @@ export function createFakeChain(
       return {
         now,
         program: state.program,
+        working: false,
         limits: FAKE_LIMITS,
         pool: { supplied: state.supplied, borrowed: state.borrowed },
         account,

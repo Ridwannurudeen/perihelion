@@ -541,6 +541,7 @@ export class MarketReader {
     const snapshot: Snapshot = {
       now: time,
       program: this.market.contracts.desk,
+      working: this.market.working,
       limits: limits ?? DESK_LIMITS,
       pool: reserve ? poolFrom(reserve) : (this.last?.pool ?? { supplied: 0n, borrowed: 0n }),
       account,

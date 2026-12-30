@@ -194,6 +194,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     blank: () => ({
       now: Math.floor(Date.now() / 1000),
       program: market.contracts.desk,
+      working: market.working,
       limits: DESK_LIMITS,
       pool: { supplied: 0n, borrowed: 0n },
       account: null,

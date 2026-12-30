@@ -79,6 +79,8 @@ export interface Snapshot {
   now: number;
   /** The address of our own program, so that a screen can say "our program". */
   program: Address;
+  /** The market's loans run working-escrow, whose locked cash is a deposit in the pool. */
+  working: boolean;
   limits: Limits;
   pool: Pool;
   account: Account | null;
