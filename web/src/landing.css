@@ -1467,6 +1467,14 @@ footer [aria-current] {
   gap: 24px;
   margin: 22px 0;
 }
+.deal.replay-figures {
+  grid-template-columns: 1.12fr 0.88fr 1.12fr;
+  gap: 20px;
+}
+.deal.replay-figures dt {
+  font-size: 1.4rem;
+  white-space: nowrap;
+}
 .deal dt {
   font-size: 1.5rem;
   font-weight: 600;
@@ -1479,7 +1487,8 @@ footer [aria-current] {
   margin-block: 0 64px;
 }
 @media (max-width: 740px) {
-  .deal {
+  .deal,
+  .deal.replay-figures {
     grid-template-columns: 1fr;
     gap: 14px;
   }

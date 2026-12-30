@@ -400,7 +400,7 @@ export default function Landing({
             a buyer&apos;s reserve of {REPLAY_RECORD.reservePercent}% of that
             value in USDC, and the borrower never repays.
           </p>
-          <dl className="deal">
+          <dl className="deal replay-figures">
             <div>
               <dt>{REPLAY_RECORD.plainBlendLenderLossUsdc} USDC</dt>
               <dd>
@@ -429,7 +429,7 @@ export default function Landing({
             no real money was lent, saved or lost.
           </p>
           <p>
-            <strong>Tested against real USDY.</strong> On a local copy of
+            <strong>Tested against real USDY.</strong> On a local fork of
             mainnet state, our unchanged contracts opened and repaid a loan
             against the real USDY contract with no issuer action, because USDY
             does not require approval. Freezing the shares and taking them back

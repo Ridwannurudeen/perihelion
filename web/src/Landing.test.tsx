@@ -387,7 +387,7 @@ describe("landing links", () => {
 
     it("says what the USDY fork is and is not, including the quote blocker", () => {
       expect(text).toContain(
-        "On a local copy of mainnet state, our unchanged contracts opened and repaid a loan against the real USDY contract with no issuer action, because USDY does not require approval.",
+        "On a local fork of mainnet state, our unchanged contracts opened and repaid a loan against the real USDY contract with no issuer action, because USDY does not require approval.",
       );
       expect(text).toContain(
         "Freezing the shares and taking them back were simulated through USDY's real admin contract.",
