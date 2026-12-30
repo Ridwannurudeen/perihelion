@@ -55,6 +55,37 @@ function readRunRecordsText(repoRoot) {
   return parts.join("\n");
 }
 
+// The app also shows the working-cash markets and their loans from these
+// committed records, the same ones check-docs.mjs reads. Only testnet records
+// count: a market file names its network under markets, a loans file at the top.
+const WORKING_RECORDS = [
+  "working.json",
+  "working-loans.json",
+  "working-3.json",
+  "working-3-loans.json",
+  "working-4.json",
+  "working-4-loans.json",
+];
+
+function readWorkingRecordsText(repoRoot) {
+  const parts = [];
+  for (const name of WORKING_RECORDS) {
+    const full = path.join(repoRoot, "deployments", name);
+    if (!existsSync(full)) continue;
+    const text = readFileSync(full, "utf8");
+    const parsed = JSON.parse(text);
+    const markets =
+      parsed && typeof parsed.markets === "object" && !Array.isArray(parsed.markets)
+        ? Object.values(parsed.markets)
+        : [];
+    const isTestnet =
+      parsed?.network === "testnet" ||
+      (markets.length > 0 && markets.every((entry) => entry?.network === "testnet"));
+    if (isTestnet) parts.push(text);
+  }
+  return parts.join("\n");
+}
+
 // The built routes and their titles come from web/src/routes.ts.
 export const ROUTES = [
   ["/", "Covered loans on Stellar testnet · Perihelion"],
@@ -76,7 +107,7 @@ export const USPC_NAV_FEED_ID = "016e06407e0003320000000000000000000000000000000
 // Built only with the sandbox's public market file.
 export const SANDBOX_ROUTE = ["/try", "Try to stop a loan · Perihelion"];
 // With that file /app is the borrow page, without it the console.
-export const SANDBOX_APP_TITLE = "Try a loan that survives a freeze · Perihelion";
+export const SANDBOX_APP_TITLE = "Try a loan that survives a take-back · Perihelion";
 
 export const NOT_FOUND_TITLE = "Page not found · Perihelion";
 
@@ -651,7 +682,13 @@ export async function checkSite(baseUrl, options = {}) {
     }
   }
   const repoRoot = options.repoRoot ?? REPO_ROOT;
-  const allowedCorpus = [...deploymentTexts, readRunRecordsText(repoRoot)].join("\n").toLowerCase();
+  const allowedCorpus = [
+    ...deploymentTexts,
+    readRunRecordsText(repoRoot),
+    readWorkingRecordsText(repoRoot),
+  ]
+    .join("\n")
+    .toLowerCase();
   const recordedEvidenceCorpus = readRecordedEvidenceText(repoRoot).toLowerCase();
   const allowedHashCorpus = `${allowedCorpus}\n${recordedEvidenceCorpus}`;
   const verifiedEvidence = hasVerifiedTestnetEvidence(evidenceParsed);

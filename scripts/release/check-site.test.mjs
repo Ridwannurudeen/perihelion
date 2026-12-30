@@ -262,6 +262,46 @@ test("accepts a loan only from a committed testnet run record", async () => {
   }
 });
 
+test("accepts the working-cash markets' contracts and transactions only from testnet records", async () => {
+  const repoRoot = mkdtempSync(path.join(tmpdir(), "check-site-working-"));
+  const folder = path.join(repoRoot, "deployments");
+  mkdirSync(folder, { recursive: true });
+  const marketFile = path.join(folder, "working-4.json");
+  const loansFile = path.join(folder, "working-4-loans.json");
+  const options = {
+    repoRoot,
+    routeHtml: (route, html) =>
+      route === "/app" ? html.replace("</body>", `<p>${UNKNOWN_ID} ${UNKNOWN_HASH}</p></body>`) : html,
+  };
+  const writeMarket = (network) =>
+    writeFileSync(
+      marketFile,
+      JSON.stringify({ schemaVersion: 1, markets: { working: { network, contracts: { working: UNKNOWN_ID }, transactions: { ask: UNKNOWN_HASH } } } }),
+    );
+  const writeLoans = (network) =>
+    writeFileSync(
+      loansFile,
+      JSON.stringify({ schemaVersion: 1, network, loans: { a: { escrow: UNKNOWN_ID, transactions: { open: UNKNOWN_HASH } } } }),
+    );
+  try {
+    writeMarket("testnet");
+    assert.deepEqual((await run(options)).failures, []);
+    writeMarket("local");
+    const localMarket = await run(options);
+    assertFailure(localMarket, /contract id CB{55} shown in HTML \/app/);
+    assertFailure(localMarket, /transaction hash b{64} shown in HTML \/app/);
+    rmSync(marketFile);
+    writeLoans("testnet");
+    assert.deepEqual((await run(options)).failures, []);
+    writeLoans("local");
+    const localLoans = await run(options);
+    assertFailure(localLoans, /contract id CB{55} shown in HTML \/app/);
+    assertFailure(localLoans, /transaction hash b{64} shown in HTML \/app/);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("CLI exits 0 and 1 with clear lines", async () => {
   const good = await startSite();
   try {
@@ -590,11 +630,11 @@ test("checks the sandbox page and accepts its contracts when its market file is 
 test("expects the borrow page at /app with the sandbox and the console without it", async () => {
   assertFailure(
     await run({ extraFiles: { "/try": tryPage, "/deployments/sandbox.json": sandboxFile } }),
-    /route \/app: expected title "Try a loan that survives a freeze · Perihelion", got "Loan console · Perihelion"/,
+    /route \/app: expected title "Try a loan that survives a take-back · Perihelion", got "Loan console · Perihelion"/,
   );
   assertFailure(
     await run({ routeHtml: borrowHtml }),
-    /route \/app: expected title "Loan console · Perihelion", got "Try a loan that survives a freeze · Perihelion"/,
+    /route \/app: expected title "Loan console · Perihelion", got "Try a loan that survives a take-back · Perihelion"/,
   );
 });
 
