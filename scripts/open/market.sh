@@ -51,10 +51,14 @@ if [ "$MARKET" = working ]; then
   # closer's fee in a way that could refuse the closing. The second, keys
   # perihelion-working-2-* and records deployments/working.json and
   # working-loans.json, runs one whose closer's fee could take cash the buyer's
-  # cap protects. Both are kept as they are, and this is the third, recorded in
-  # deployments/working-3.json and working-3-loans.json.
-  KEY_NAME=working-3
-  RECORD_NAME=working-3
+  # cap protects. The third, keys perihelion-working-3-* and records
+  # deployments/working-3.json and working-3-loans.json, runs one whose fee could
+  # still push the buyer above its cap when the debt left was under it, and whose
+  # closing could owe a stroop or two more than it held. All three are kept as
+  # they are, and this is the fourth, recorded in deployments/working-4.json and
+  # working-4-loans.json.
+  KEY_NAME=working-4
+  RECORD_NAME=working-4
 fi
 
 if [ "$NETWORK" = testnet ]; then

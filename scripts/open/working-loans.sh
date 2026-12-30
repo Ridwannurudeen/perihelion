@@ -26,10 +26,11 @@
 #                 on a local network.
 #
 # The state and the journal are those of the market's deployment. The accounts
-# are perihelion-working-3-borrower, -buyer and -closer (perihelion-working-3-local-*
+# are perihelion-working-4-borrower, -buyer and -closer (perihelion-working-4-local-*
 # on a local network), funded by the test faucet. The record goes to
-# deployments/working-3-loans.json, or next to a local market's state. The loans
-# of the second deployment stay in deployments/working-loans.json.
+# deployments/working-4-loans.json, or next to a local market's state. The loans
+# of the second and third deployments stay in deployments/working-loans.json and
+# working-3-loans.json.
 set -euo pipefail
 
 export MARKET=working
