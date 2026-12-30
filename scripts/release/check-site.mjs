@@ -125,6 +125,13 @@ export const OUTDATED_PHRASES = [
   "$97.23M",
   "$4.92 billion",
   "$4.92B",
+  // DefiLlama's own record for Blend v2 on 24 Dec 2026 is about $90.9 million.
+  "$106.1 million",
+  "$106.1M",
+  // A classic XAUM asset of another firm, once listed as Matrixdock's XAUm.
+  "GC2JDS2F",
+  "OZ272IXAUM",
+  "xaum.stellarmaster.com",
 ];
 
 // A page must not say a covered loan ran on testnet unless a verified

@@ -135,7 +135,7 @@
   },
   "calculationMethod": [
     "Horizon holder scan on 2026-12-22 used scripts/market/holder_scan.py against https://horizon.stellar.org for WTGX and BENJI; the full output is scripts/market/holder-scan-2026-12-22.json. Horizon /accounts?asset=CODE:ISSUER lists every account with a trustline, including unauthorized ones; authorized, funded and signing counts are computed per account.",
-    "Issuer flags for WTGX and BENJI were read from Horizon /accounts/{issuer} on 2026-12-22 and matched to the issuer home domain; WTSY flags, trustlines and balances were also read from Horizon on 2026-12-22. Flags for the other issuer rows (Ondo, Etherfuse, Paxos, Circle, Matrixdock) were read on 2026-12-19 and are not re-fetched here.",
+    "Issuer flags for WTGX and BENJI were read from Horizon /accounts/{issuer} on 2026-12-22 and matched to the issuer home domain; WTSY flags, trustlines and balances were also read from Horizon on 2026-12-22. Flags for the other issuer rows (Ondo, Etherfuse, Paxos, Circle) were read on 2026-12-19 and are not re-fetched here. Matrixdock's XAUm is a Soroban token contract with no issuer flags; its instance metadata and Wasm function names were read from mainnet Soroban RPC on 2026-12-30.",
     "Horizon fields used: auth_required, auth_revocable, auth_clawback_enabled (displayed here as authRequired, authRevocable, clawback).",
     "Signing rule: a funded holder can sign alone if its own master key (the account_id signer) has positive weight at least the account med_threshold. External signers are other signer keys on the holder account; shared lists keep keys present on at least five funded accounts.",
     "Blend reserve membership is inferred from the DefiLlama blend-pools-v2 tokensInUsd breakdown for all factory pools (21 Dec 2026). DefiLlama can omit tokens it cannot price; this is not a per-pool reserve check and the Blend app pool list was not obtained.",
@@ -861,23 +861,19 @@
     },
     {
       "issuer": "Matrixdock",
-      "homeDomain": "xaum.stellarmaster.com",
-      "issuerAccount": "GC2JDS2F...OZ272IXAUM",
-      "issuerAccountNote": "Short form as recorded in docs/market.md; full account not recorded there.",
+      "tokenContract": "CC2RBGYNCFBCVENIDL5BFBWPH4OUZM2UA3OD2K2N54GLMWCC4KWPVAGO",
+      "tokenContractNote": "Soroban token contract, not a classic Stellar asset. Its instance storage reads METADATA name \"Matrixdock Gold\", symbol XAUM, 9 decimals; rwa.xyz lists it as Matrixdock's Stellar XAUm. Read 2026-12-30.",
+      "assetCode": "XAUm",
+      "flags": null,
+      "flagsNote": "A token contract has no classic issuer flags (approval required, revocable, clawback). Its Wasm spec lists add_to_blocked_list, remove_from_blocked_list, is_blocked, forced_transfer and burn_from. Only the function names were read, not their code, so what they do is not verified here.",
       "correction": {
         "date": "2026-12-30",
-        "finding": "The account above is not Matrixdock's. Its home domain xaum.stellarmaster.com serves a stellar.toml with ORG_NAME \"StarBridge\" for a classic XAUM asset. rwa.xyz lists Matrixdock's Stellar XAUm as the Soroban token contract CC2RBGYNCFBCVENIDL5BFBWPH4OUZM2UA3OD2K2N54GLMWCC4KWPVAGO, whose instance metadata names it \"Matrixdock Gold\". It is a Wasm contract, not a classic asset, so it has no issuer flags; its interface includes add_to_blocked_list, is_blocked, forced_transfer and burn_from. Only the function names were read, not their code.",
+        "finding": "Until 2026-12-30 this entry listed a classic XAUM asset with no issuer flags, read on 2026-12-19, as Matrixdock's. That asset's issuer home domain, xaum.stellarmaster.com, serves a stellar.toml with ORG_NAME \"StarBridge\" and anchor_asset \"SILVER\", so it is not Matrixdock's asset. Its reading was replaced by the token contract above.",
         "sources": [
           "https://app.rwa.xyz/assets/XAUm",
           "https://xaum.stellarmaster.com/.well-known/stellar.toml",
           "Soroban RPC getLedgerEntries and contract Wasm spec at https://mainnet.sorobanrpc.com"
         ]
-      },
-      "assetCode": "XAUm",
-      "flags": {
-        "authRequired": false,
-        "authRevocable": false,
-        "clawback": false
       },
       "reserveMembership": {
         "visibleInBlendPricedList": false,
@@ -894,16 +890,17 @@
       },
       "trustlines": null,
       "missingCoverage": [
-        "Full issuer account not recorded in docs/market.md.",
-        "Trustline counts not recorded.",
+        "Who holds the contract's Owner, Operator and Revoker roles is not known.",
+        "Holder counts not recorded.",
         "No per-pool Blend reserve list."
       ],
-      "flagsChecked": "2026-12-19"
+      "flagsChecked": "2026-12-30"
     }
   ],
   "derivedSummary": {
     "issuersChecked": 7,
-    "accountsChecked": 9,
+    "accountsChecked": 8,
+    "tokenContractsChecked": 1,
     "authRequiredIssuers": 2,
     "revocableIssuers": 6,
     "clawbackIssuers": 5,

@@ -105,7 +105,7 @@ describe("market comparison and first customer copy", () => {
   it("opens the market page with our own mainnet finding, dated and with its script", () => {
     const html = renderToStaticMarkup(createElement(Market));
     expect(html).toContain(
-      "On 24 December 2026 we scanned the holders of two tokenized funds on Stellar. On 595 of the 597 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan by itself. On the 1,021 that hold Franklin Templeton&#x27;s BENJI, none can",
+      "On 22 December 2026 we scanned the holders of two tokenized funds on Stellar. On 592 of the 594 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan by itself. On the 1,019 that hold Franklin Templeton&#x27;s BENJI, none can",
     );
     expect(html).toContain("Anyone can repeat the scan:");
     const order = ['id="holders"', 'id="new"', 'id="gap"'].map((mark) => html.indexOf(mark));
@@ -113,17 +113,15 @@ describe("market comparison and first customer copy", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     const scan = JSON.parse(
       readFileSync(
-        new URL("../../../scripts/market/holder-scan-2026-12-24.json", import.meta.url),
+        new URL("../../../docs/market-evidence.json", import.meta.url),
         "utf8",
       ),
-    );
-    const asset = (code: string) =>
-      scan.assets.find((one: { assetCode: string }) => one.assetCode === code);
-    expect(scan.asOf.slice(0, 10)).toBe("2026-12-24");
-    expect(asset("WTGX").fundedAuthorizedAccounts).toBe(597);
-    expect(asset("WTGX").signing.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(595);
-    expect(asset("BENJI").fundedAuthorizedAccounts).toBe(1021);
-    expect(asset("BENJI").signing.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(0);
+    ).holderScan;
+    expect(scan.asOf.slice(0, 10)).toBe("2026-12-22");
+    expect(scan.summary.WTGX.fundedAuthorizedAccounts).toBe(594);
+    expect(scan.summary.WTGX.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(592);
+    expect(scan.summary.BENJI.fundedAuthorizedAccounts).toBe(1019);
+    expect(scan.summary.BENJI.ownMasterKeyCanSignAloneFundedAuthorizedAccounts).toBe(0);
   });
 
   it("names no other project and keeps none of the comparison list", () => {

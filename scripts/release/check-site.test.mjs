@@ -823,3 +823,12 @@ test("fails outdated wording", async () => {
   });
   assertFailure(result, /outdated wording "read-only preview" in asset \/assets\/app\.js/);
 });
+
+test("fails the old Blend total and the account once listed as Matrixdock's XAUm", async () => {
+  const result = await run({
+    appJs: `${defaultAppJs()}\nconst tvl = "About $106.1 million locked in Blend v2";\nconst xaum = "GC2JDS2F...OZ272IXAUM";\n`,
+  });
+  assertFailure(result, /outdated wording "\$106\.1 million" in asset \/assets\/app\.js/);
+  assertFailure(result, /outdated wording "GC2JDS2F" in asset \/assets\/app\.js/);
+  assertFailure(result, /outdated wording "OZ272IXAUM" in asset \/assets\/app\.js/);
+});

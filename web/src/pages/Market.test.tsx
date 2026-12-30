@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import Landing from "../Landing";
 import Market from "./Market";
 import { SellOrBorrow } from "../components/RealAssets";
 import { REAL_ASSETS } from "../lib/real-assets";
@@ -9,6 +10,29 @@ const marketDoc = readFileSync(new URL("../../../docs/market.md", import.meta.ur
 const marketEvidence = JSON.parse(
   readFileSync(new URL("../../../docs/market-evidence.json", import.meta.url), "utf8"),
 );
+
+const repoText = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+
+/** The documents a judge reads that quote the fund holder counts. */
+const JUDGE_DOCS = ["README.md", "docs/judges.md", "docs/submission.md", "docs/market.md", "docs/pilot.md"];
+
+type ScanCounts = { own: string; funded: string; benji: string };
+
+/** WTGX's own-key and funded counts and BENJI's funded count in a holder scan, written as the copy writes them. */
+function scanCounts(file: string): ScanCounts {
+  const assets: {
+    assetCode: string;
+    fundedAuthorizedAccounts: number;
+    signing: { ownMasterKeyCanSignAloneFundedAuthorizedAccounts: number };
+  }[] = JSON.parse(repoText(`scripts/market/${file}`)).assets;
+  const asset = (code: string) => assets.find((one) => one.assetCode === code)!;
+  const text = (count: number) => count.toLocaleString("en-US");
+  return {
+    own: text(asset("WTGX").signing.ownMasterKeyCanSignAloneFundedAuthorizedAccounts),
+    funded: text(asset("WTGX").fundedAuthorizedAccounts),
+    benji: text(asset("BENJI").fundedAuthorizedAccounts),
+  };
+}
 
 /** The cells of the docs/market.md table row whose first cell is `label`. */
 function docRow(label: string): string[] {
@@ -64,30 +88,57 @@ it("quotes the foundation's and RedStone's totals as docs/market.md records them
   expect(html).toContain(`On ${counted[2]} December ${counted[3]}, RWA.xyz counted ${counted[1]} real-world assets`);
 });
 
-it("counts the fund holders from the newest scan docs/market.md links, with its date and file", () => {
-  const lead = marketDoc.slice(0, marketDoc.indexOf("\n## "));
-  const scans = [...lead.matchAll(/scripts\/market\/(holder-scan-(\d{4})-12-(\d{2})\.json)/g)];
-  const [, file, year, day] = scans.reduce((latest, one) => (one[3]! > latest[3]! ? one : latest));
-  const [, own, funded, benji] = new RegExp(
-    `scan on ${Number(day)} December showed the same picture: ([\\d,]+) of ([\\d,]+), and none of ([\\d,]+)`,
-  ).exec(lead)!;
+it("gives the fund holder counts of the one scan every judge document cites, on the homepage, this page and the asset table", () => {
+  const cited = JUDGE_DOCS.map(
+    (doc) => new Set([...repoText(doc).matchAll(/holder-scan-\d{4}-\d{2}-\d{2}\.json/g)].map(([name]) => name)),
+  );
+  const common = [...cited[0]!].filter((name) => cited.every((names) => names.has(name)));
+  expect(common).toHaveLength(1);
+  const file = common[0]!;
+  const [, year, month, day] = /(\d{4})-(\d{2})-(\d{2})/.exec(file)!;
+  expect(month).toBe("12");
+  const date = `${Number(day)} December ${year}`;
+  const counts = scanCounts(file);
+  const others = readdirSync(new URL("../../../scripts/market/", import.meta.url))
+    .filter((name) => /^holder-scan-\d{4}-\d{2}-\d{2}\.json$/.test(name) && name !== file)
+    .map(scanCounts);
+  const wtgx = ({ own, funded }: ScanCounts) => new RegExp(`\\b${own} of (?:the |its )?${funded}\\b`);
+  // docs/market.md keeps one dated sentence on the later rescan; it is the only place its counts may appear.
+  const rescan = /A new scan on \d+ December showed the same picture: [^.]*\./;
   const globals = globalThis as unknown as Record<string, unknown>;
   const had = Object.prototype.hasOwnProperty.call(globals, "__SITE_REPO_URL__");
   const previous = globals.__SITE_REPO_URL__;
   globals.__SITE_REPO_URL__ = "https://github.com/example/perihelion";
+  let market: string;
   try {
-    const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
-    const holders = html.slice(html.indexOf('id="holders"'), html.indexOf('id="new"'));
-    expect(holders).toContain(`On ${Number(day)} December ${year} we scanned`);
-    expect(holders).toContain(`On ${own} of the ${funded} approved accounts that hold`);
-    expect(holders).toContain(`On the ${benji} that hold`);
-    expect(holders).toContain(`href="https://github.com/example/perihelion/blob/HEAD/scripts/market/${file}"`);
+    const html = renderToStaticMarkup(<Market sandbox={false} />);
+    market = html.slice(html.indexOf('id="holders"'), html.indexOf('id="new"'));
   } finally {
     if (had) globals.__SITE_REPO_URL__ = previous;
     else delete globals.__SITE_REPO_URL__;
   }
+  expect(market).toContain(`href="https://github.com/example/perihelion/blob/HEAD/scripts/market/${file}"`);
+  const surfaces = [
+    ...JUDGE_DOCS.map((doc) => ({ name: doc, text: repoText(doc).replace(rescan, "") })),
+    { name: "homepage", text: renderToStaticMarkup(<Landing evidence={null} />) },
+    { name: "/market", text: market },
+  ];
+  for (const surface of surfaces) {
+    const text = surface.text.replace(/<!-- -->/g, "").replace(/\s+/g, " ");
+    expect(text, surface.name).toContain(date);
+    expect(text, surface.name).toMatch(wtgx(counts));
+    if (text.includes("BENJI")) expect(text, surface.name).toContain(counts.benji);
+    for (const other of others) {
+      if (other.own !== counts.own || other.funded !== counts.funded) {
+        expect(text, surface.name).not.toMatch(wtgx(other));
+      }
+      if (other.benji !== counts.benji) expect(text, surface.name).not.toContain(other.benji);
+    }
+  }
   for (const code of ["WTGX", "BENJI"]) {
-    expect(REAL_ASSETS.find((one) => one.code === code)!.files, code).toContain(file);
+    const asset = REAL_ASSETS.find((one) => one.code === code)!;
+    expect(asset.files, code).toContain(file);
+    expect(asset.holders, code).toContain(date);
   }
 });
 
@@ -144,15 +195,30 @@ it("lists Matrixdock's own XAUm contract, not the look-alike classic asset, as m
   const matrixdock = marketEvidence.assets.find(
     (one: { issuer: string }) => one.issuer === "Matrixdock",
   );
-  const contractId = /\bC[A-Z2-7]{55}\b/.exec(matrixdock.correction.finding)![0];
+  const contractId: string = matrixdock.tokenContract;
+  expect(contractId).toMatch(/^C[A-Z2-7]{55}$/);
+  expect(matrixdock.flags).toBeNull();
   const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
   const row = /<tr><th scope="row">Matrixdock<\/th>.*?<\/tr>/.exec(html)![0];
   expect(row).toContain(`${contractId.slice(0, 8)}...${contractId.slice(-6)}`);
-  expect(row).not.toContain(matrixdock.issuerAccount);
-  const [year, month, day] = matrixdock.correction.date.split("-");
+  expect(row).not.toMatch(/\bG[A-Z2-7]{7}\.\.\./);
+  expect(html).not.toContain("stellarmaster");
+  const [year, month, day] = matrixdock.flagsChecked.split("-");
   expect(row).toContain(`<td>${Number(day)} Dec ${year}</td>`);
   expect(month).toBe("12");
   expect(html).toContain("We read their names, not their code.");
+});
+
+it("keeps the old Blend total and the account once listed as Matrixdock's XAUm out of every document a judge reads", () => {
+  const docs = readdirSync(new URL("../../../docs/", import.meta.url))
+    .filter((name) => name.endsWith(".md") || name === "market-evidence.json")
+    .map((name) => `docs/${name}`);
+  for (const doc of ["README.md", "SECURITY.md", ...docs]) {
+    const text = repoText(doc);
+    for (const old of ["$106.1 million", "$106.1M", "GC2JDS2F", "OZ272IXAUM"]) {
+      expect(text, `${doc} says ${old}`).not.toContain(old);
+    }
+  }
 });
 
 it("starts the sell-or-borrow form on a holder who cannot sell, so the first answer is the loan", () => {
