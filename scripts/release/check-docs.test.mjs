@@ -146,6 +146,14 @@ test("fails a missing named file", async () => {
   );
 });
 
+test("fails a missing named file under replay", async () => {
+  await addedFailure(
+    "docs/replay.md",
+    "See `replay/src/not-a-real-file.rs`.",
+    /named file replay\/src\/not-a-real-file\.rs does not exist/,
+  );
+});
+
 test("fails a missing make target", async () => {
   await addedFailure(
     "README.md",

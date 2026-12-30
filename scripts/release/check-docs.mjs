@@ -40,6 +40,7 @@ const REPO_TOP_DIRS = new Set([
   "web",
   "deployments",
   "blend-wasm",
+  "replay",
   ".github",
 ]);
 
