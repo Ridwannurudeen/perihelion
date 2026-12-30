@@ -32,7 +32,7 @@ it("links the mainnet take-back replay and the USDY mainnet fork, neither a live
   expect(plain).toContain("docs/asset-no-approval.md in the repository");
   expect(plain).toContain("as a hypothetical loan, not a live loan.");
   expect(plain).toContain(
-    "tests opening and repaying loans, freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with no issuer action and no mainnet transaction.",
+    "tests opening and repaying loans that need no issuer approval and simulates freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with nothing sent to mainnet.",
   );
   const globals = globalThis as unknown as Record<string, unknown>;
   const had = Object.prototype.hasOwnProperty.call(globals, "__SITE_REPO_URL__");

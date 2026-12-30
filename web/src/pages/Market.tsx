@@ -299,9 +299,9 @@ export default function Market({
           ) : (
             "A mainnet fork test (docs/asset-no-approval.md in the repository)"
           )}{" "}
-          tests opening and repaying loans, freezing shares and taking them
-          back, against the real USDY contract on a copy of mainnet state, with
-          no issuer action and no mainnet transaction.
+          tests opening and repaying loans that need no issuer approval and
+          simulates freezing shares and taking them back, against the real USDY
+          contract on a copy of mainnet state, with nothing sent to mainnet.
         </p>
       </section>
       <section id="gap">

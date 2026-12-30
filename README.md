@@ -114,7 +114,7 @@ Plain Blend with the same cash locked can also repay in a freeze, so a freeze al
 - [What the buyer pays and gets](docs/ECONOMICS.md)
 - [Integration guide](docs/integration.md) and [guide for issuers](docs/issuer-integration.md)
 - [Replay of 14 mainnet take-backs](docs/replay.md): runs each recorded take-back through a plain Blend pool and ours as a hypothetical loan, not a live loan.
-- [USDY on a mainnet fork](docs/asset-no-approval.md): tests opening and repaying loans, freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with no issuer action and no mainnet transaction.
+- [USDY on a mainnet fork](docs/asset-no-approval.md): tests opening and repaying loans that need no issuer approval and simulates freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with nothing sent to mainnet.
 - [Reference](docs/reference.md)
 
 ## License
