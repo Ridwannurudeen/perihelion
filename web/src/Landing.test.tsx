@@ -93,6 +93,16 @@ describe("landing links", () => {
     }
   });
 
+  it("links the working-cash test market as a text link, not a first-screen button", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
+    expect(html).toContain(
+      '<a href="/app?market=working">A test of locked cash that earns in the pool</a>',
+    );
+    expect(actionsOf(html)).not.toContain("/app?market=working");
+    const buyer = html.slice(html.indexOf('id="buyer"'), html.indexOf('id="borrower"'));
+    expect(buyer).toContain('href="/app?market=working"');
+  });
+
   it("opens with the claim and its picture, then the proof, the buyer, the price and the live question", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain(

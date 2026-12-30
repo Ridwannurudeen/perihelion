@@ -4,6 +4,8 @@
 
 Before a loan against tokenized fund shares opens, a buyer who wants the shares at a discount locks at least as much USDC as is lent, in that loan's own contract. If the issuer then takes the shares back, that cash repays the lender, a Blend pool on Stellar with Blend's code unchanged. The borrower can close the loan from the cash at any time; anyone can once the loan is due or in liquidation, and whoever closes adds any interest the cash does not cover. The buyer loses the cash it locked, which is the risk its fee pays for, and every other open loan is untouched. A freeze ends the same way, except that the buyer gets the shares once the freeze is lifted. The shares never enter the pool.
 
+**The four product contracts:** [`covered-escrow`](contracts/covered-escrow/src/lib.rs), [`cover`](contracts/cover/src/lib.rs), [`note`](contracts/note/src/lib.rs) and [`pool-governor`](contracts/pool-governor/src/lib.rs).
+
 **Press it on public testnet: four presses, no wallet, about a minute.** In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Take the shares back" and "Let the locked cash pay". The lenders are paid in full from the locked cash while the shares are gone. "Freeze the shares" sits under the take-back button. As the borrower you can let the locked cash pay before the due date; anyone else waits until it is due.
 
 **Judges: [the whole entry on one screen](docs/judges.md).**
@@ -18,6 +20,9 @@ Before a loan against tokenized fund shares opens, a buyer who wants the shares 
 <img src="docs/images/taken-back-loan.png" width="680" alt="A practice loan in the app after a take-back: the lenders were paid in full, 800.00 test dollars from the locked cash; 0 shares left, taken by the fund, nothing to sell; the borrower kept 800.00; the buyer lost 799.84 and got 200.00 back">
 
 *A take-back, the first row of the table, after pressing "Take the shares back" and then "Let the locked cash pay" as the borrower, before the due date. The app ran on a local development server with its in-memory practice market (`/app?fake`), which sends nothing to the network. The locked 1,000.00 covered the debt, so nobody added interest. Live, each step is a testnet transaction.*
+
+**Optional test market: locked cash that earns in the pool.** In a separate practice market at [the working-cash page](https://perihelion.gudman.xyz/app?market=working), the buyer's locked cash is deposited in the same Blend pool and earns interest while the loan is open; it is an optional test market, not the main product or one of the released contracts ([docs/working-cash.md](docs/working-cash.md)). On 30 December 2026, on testnet, our test issuer [took back a loan's shares](https://stellar.expert/explorer/testnet/tx/4596ed61cf6256b35b247c2b057374f1c2bb04865ca4106bfd07a0c16ee664ad) and 45 seconds later a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/c6568f0128e8945e86a39874cd66a08ca9d505fcdfc0e4bda351c10b0b181500) from the deposit with no money of its own. A loss in the pool reaches the buyer's deposit like any lender's, so the deposit can fall below the debt and leave that loan's lenders short. On testnet the interest was almost zero.
+
 [Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Compared with plain Blend](#compared-with-plain-blend) · [Limits](#limits)
 
 ## What you can do in the app
@@ -89,7 +94,7 @@ It installs its packages and compares testnet records with Stellar: amounts, par
 ```bash
 export CARGO_TARGET_DIR="$HOME/perihelion-target"
 cargo test -p gates experiment_a_frozen_escrow_settlement_and_recovery   # both frozen loans
-make verify   # Blend hashes match; 22 rebuilt contracts match committed files or hashes
+make verify   # Blend hashes match; 23 rebuilt contracts match committed files or hashes
 make test-core   # all but the slow buyer-funded tests
 make test     # everything; buyer-funded alone 10 to 20 minutes
 ```

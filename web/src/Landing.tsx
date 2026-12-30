@@ -428,6 +428,11 @@ export default function Landing({
             )}{" "}
             <a href="/economics">Full example</a>
           </p>
+          <p>
+            Optional test market: the buyer&apos;s locked cash is deposited in
+            the pool and earns interest while the loan is open.{" "}
+            <a href="/app?market=working">A test of locked cash that earns in the pool</a>
+          </p>
         </div>
       </section>
 

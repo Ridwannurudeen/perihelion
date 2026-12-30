@@ -53,6 +53,57 @@ test("baseline findings are only the uncommitted live market records and the unc
   }
 });
 
+test("README and reference state the number of contracts the Makefile rebuilds", () => {
+  const builds = [
+    ...readDoc("Makefile").matchAll(/^\t\$\(STELLAR\) contract build --locked --package ([a-z0-9-]+)$/gm),
+  ].map((match) => match[1]);
+  assert.ok(builds.length > 0);
+  assert.ok(
+    readDoc("README.md").includes(
+      `make verify   # Blend hashes match; ${builds.length} rebuilt contracts match committed files or hashes`,
+    ),
+  );
+  const reference = readDoc("docs/reference.md");
+  const stated = reference.match(
+    /`make verify` checks the pinned Blend hashes, then rebuilds (\d+) contracts: ([^.]+)\./,
+  );
+  assert.ok(stated);
+  assert.equal(Number(stated[1]), builds.length);
+  assert.deepEqual(stated[2].split(/, | and /).sort(), [...builds].sort());
+  const templates = Object.keys(JSON.parse(readDoc("deployments/release.json")).templates);
+  const numberWords = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  assert.ok(
+    reference.includes(`compares ${numberWords[templates.length]} of the builds with the hashes in it`),
+  );
+});
+
+test("working cash is placed below the take-back proof in README, judges and submission", () => {
+  const transactions = JSON.parse(readDoc("deployments/working-4-loans.json")).loans.a.transactions;
+  const closing = transactions.settle.hash;
+  const takeBack = transactions.take_back.hash;
+  for (const [file, proofMarker] of [
+    ["README.md", "**On record, with separate accounts.**"],
+    ["docs/judges.md", "## With separate accounts, on record"],
+    ["docs/submission.md", "## Proof"],
+  ]) {
+    const text = readDoc(file);
+    const proofAt = text.indexOf(proofMarker);
+    const headingAt = text.search(/the issuer can take the shares back, and the lender is still paid/i);
+    const workingAt = text.indexOf("**Optional test market: locked cash that earns in the pool.**");
+    assert.ok(proofAt >= 0, `${file} lacks the take-back proof`);
+    assert.ok(headingAt >= 0, `${file} lacks the headline`);
+    assert.ok(workingAt > proofAt && workingAt > headingAt, `${file} places working cash above the proof`);
+    const paragraph = text.slice(workingAt).split("\n\n")[0];
+    assert.ok(paragraph.includes("https://perihelion.gudman.xyz/app?market=working"), file);
+    assert.ok(paragraph.includes("working-cash.md"), file);
+    assert.ok(paragraph.includes(closing), file);
+    assert.ok(paragraph.includes(takeBack), file);
+    assert.ok(paragraph.includes("not the main product"), file);
+    assert.ok(paragraph.includes("reaches the buyer's deposit"), file);
+    assert.ok(paragraph.includes("almost zero"), file);
+  }
+});
+
 test("the same finding is listed once and output is capped at 20 lines per file", () => {
   assert.equal(new Set(BASE.failures).size, BASE.failures.length);
   const failures = Array.from(
