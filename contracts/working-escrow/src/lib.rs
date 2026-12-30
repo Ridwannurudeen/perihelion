@@ -35,7 +35,10 @@
 //!   the debt the closing repays (none on debt Blend moves to its backstop),
 //!   paid only from the buyer's cash above that debt, and never so much that
 //!   a buyer whose shares were partly sold pays above its cap. Stroops that
-//!   Blend's rounding takes from a partly withdrawn deposit are the buyer's.
+//!   Blend's rounding takes from a partly withdrawn deposit are the buyer's,
+//!   in `repay` as in `settle`; once the buyer has no cash left to bear them,
+//!   they come off the closer's refund, so the escrow never owes more than it
+//!   holds.
 //! - `release` is open to anyone: it withdraws what Blend lets out and pays
 //!   owed cash. A `reserve-quote` buyer asks the escrow to `claim` only when
 //!   the escrow holds cash or shares, so call `release` first when the rest
@@ -334,7 +337,8 @@ fn price(e: &Env, feed: &FeedClient, asset: &Address) -> i128 {
 /// NOTE units is scaled by `10^cash_decimals / 10^note_decimals`. Both factors
 /// are in 7 decimals. Rounded up at each step: the debt at which Blend lets
 /// anyone start a liquidation of `collateral` NOTE. Never below the exact
-/// value.
+/// value. The products are taken in 256 bits, so shares or cash at 18
+/// decimals cannot overflow.
 pub fn ceiling_of(
     collateral: i128,
     note_price: i128,
@@ -344,23 +348,106 @@ pub fn ceiling_of(
     c_factor: i128,
     l_factor: i128,
 ) -> i128 {
-    let value = collateral * note_price;
+    let (whole, part) = mul_div(collateral, note_price, cash_price);
     let value = if cash_decimals >= note_decimals {
-        // The quotient and remainder apart, so 18 decimals cannot overflow.
         let scale = 10i128.pow(cash_decimals - note_decimals);
-        value / cash_price * scale + ((value % cash_price) * scale + cash_price - 1) / cash_price
+        let (up, rest) = mul_div(part, scale, cash_price);
+        whole * scale + up + (rest > 0) as i128
     } else {
-        let scale = cash_price * 10i128.pow(note_decimals - cash_decimals);
+        let scale = 10i128.pow(note_decimals - cash_decimals);
+        let value = whole + (part > 0) as i128;
         (value + scale - 1) / scale
     };
     let value = (value * c_factor + SCALAR_7 - 1) / SCALAR_7;
     (value * l_factor + SCALAR_7 - 1) / SCALAR_7
 }
 
+/// `a x b / d` rounded down, and its remainder, for `a, b >= 0` and `d > 0`.
+/// The product is taken in 256 bits; only the quotient must fit an i128.
+pub fn mul_div(a: i128, b: i128, d: i128) -> (i128, i128) {
+    if a < 0 || b < 0 || d <= 0 {
+        panic!("mul_div takes a, b >= 0 and d > 0");
+    }
+    if let Some(product) = a.checked_mul(b) {
+        return (product / d, product % d);
+    }
+    const LOW: u128 = u64::MAX as u128;
+    let (a, b, d) = (a as u128, b as u128, d as u128);
+    let (a1, a0) = (a >> 64, a & LOW);
+    let (b1, b0) = (b >> 64, b & LOW);
+    let (p00, p01, p10, p11) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
+    let mid = (p00 >> 64) + (p01 & LOW) + (p10 & LOW);
+    let low = (p00 & LOW) | (mid << 64);
+    let high = p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64);
+    // Long division, one bit at a time. `rest < d < 2^127`, so doubling it
+    // and adding a bit stays below 2^128.
+    let mut quotient: u128 = 0;
+    let mut rest: u128 = 0;
+    for bit in (0..256u32).rev() {
+        let next = if bit >= 128 {
+            (high >> (bit - 128)) & 1
+        } else {
+            (low >> bit) & 1
+        };
+        rest = (rest << 1) | next;
+        if rest >= d {
+            rest -= d;
+            if bit >= 127 {
+                panic!("mul_div quotient overflows i128");
+            }
+            quotient |= 1 << bit;
+        }
+    }
+    (quotient as i128, rest as i128)
+}
+
+/// The most of the buyer's `reserve` a closing may spend once only `kept`
+/// of its `collateral` NOTE is left: its share of the cash for those shares.
+pub fn buyer_cap_of(reserve: i128, kept: i128, collateral: i128) -> i128 {
+    if collateral > 0 {
+        mul_div(reserve, kept, collateral).0.min(reserve)
+    } else {
+        0
+    }
+}
+
 /// The closer's fee on `repaid`, the debt the closing paid, never more than
 /// `spare`, the buyer's cash the closing left within the buyer's cap.
 pub fn closer_fee(repaid: i128, spare: i128) -> i128 {
     (repaid * CLOSER_FEE_BPS / 10_000).min(spare).max(0)
+}
+
+/// How `settle` splits what left the escrow between the buyer and the
+/// caller. `funds` and `left` are the buyer's cash before and after the
+/// closing, `usable` the most of it the closing may spend, `lost` the stroops
+/// Blend's rounding took from a partly withdrawn deposit and `debt` the debt
+/// before the closing. Returns what the escrow owes the caller (its unused
+/// top-up and its fee) and the fee, or `TopupTooLow` when the top-up did not
+/// cover the rest. Never more than `left`: when the buyer has no cash left
+/// to bear Blend's rounding, the caller's refund bears it.
+pub fn settle_split(
+    funds: i128,
+    usable: i128,
+    max_topup: i128,
+    left: i128,
+    lost: i128,
+    debt: i128,
+    earns_fee: bool,
+) -> Result<(i128, i128), EscrowError> {
+    let spent = funds + max_topup - left - lost;
+    let used = (spent - usable).max(0);
+    if used > max_topup {
+        return Err(EscrowError::TopupTooLow);
+    }
+    // Once the buyer has no cash left to bear Blend's rounding, the caller's
+    // refund does, so the escrow never owes more than it holds.
+    let refund = (max_topup - used).min(left);
+    let fee = if earns_fee {
+        closer_fee(spent.min(debt), usable - (spent - used) - lost).min(left - refund)
+    } else {
+        0
+    };
+    Ok((refund + fee, fee))
 }
 
 /// The debt ceiling of `collateral_amount` NOTE at today's prices and
@@ -514,13 +601,21 @@ fn close_position(
 /// The cash the pool can pay out now. Blend refuses a withdrawal that leaves
 /// its utilisation, what it lends over what it holds rounded up to 7
 /// decimals, at 100%, so it must keep `lent x 10^7 / (10^7 - 1)`, rounded up.
-/// Two stroops more cover the bTokens a withdrawal burns, rounded up.
+/// A withdrawal burns its bTokens rounded up, which can take up to one
+/// bToken's worth more from what Blend holds, so the margin is a bToken's
+/// value rounded up: two stroops while a bToken is worth up to 2 cash units,
+/// more in an older pool.
 fn free_cash(loan: &Loan, pool: &PoolClient) -> i128 {
     let data = pool.get_reserve(&loan.cash).data;
-    let supplied = data.b_supply * data.b_rate / SCALAR_12;
-    let lent = (data.d_supply * data.d_rate + SCALAR_12 - 1) / SCALAR_12;
+    free_cash_of(data.b_supply, data.b_rate, data.d_supply, data.d_rate)
+}
+
+/// `free_cash` for a cash reserve's bToken and dToken supplies and rates.
+pub fn free_cash_of(b_supply: i128, b_rate: i128, d_supply: i128, d_rate: i128) -> i128 {
+    let supplied = b_supply * b_rate / SCALAR_12;
+    let lent = (d_supply * d_rate + SCALAR_12 - 1) / SCALAR_12;
     let kept = (lent * SCALAR_7 + SCALAR_7 - 2) / (SCALAR_7 - 1);
-    supplied - kept - 2
+    supplied - kept - (b_rate + SCALAR_12 - 1) / SCALAR_12
 }
 
 /// Withdraw whatever of the deposit Blend lets out now. Never fails. Returns
@@ -558,7 +653,9 @@ fn withdraw_deposit(e: &Env, loan: &Loan, me: &Address) -> i128 {
 }
 
 /// What a withdrawal of `withdrawn` from a deposit of `deposit` cost beyond
-/// itself. Taking it all costs nothing; a part costs up to 2 stroops.
+/// itself. Taking it all costs nothing; a part can cost up to a bToken's
+/// value, rounded up: 1 or 2 stroops while a bToken is worth up to 2 cash
+/// units.
 fn rounding_lost(
     loan: &Loan,
     pool: &PoolClient,
@@ -871,12 +968,19 @@ impl WorkingEscrow {
         let note_before = token::Client::new(&e, &loan.note).balance(&me);
         let auction_live = clear_auction(&e, &loan, &pool, &me);
         let (debt, _, has_collateral) = position_state(&loan, &pool, &pool.get_positions(&me));
-        close_position(&e, &loan, &pool, &me, debt, auction_live, has_collateral);
+        let lost = close_position(&e, &loan, &pool, &me, debt, auction_live, has_collateral);
         burn_withdrawn(&e, &loan, &me, note_before);
 
-        // The borrower's cash paid the debt; the buyer keeps what it had.
+        // The borrower's cash paid the debt; the buyer keeps what it had,
+        // less the stroops Blend's rounding took from its deposit.
         let after = buyer_cash(&e, &loan, &pool, &me);
-        pay_or_owe(&e, &loan, &me, &loan.borrower.clone(), after - before);
+        pay_or_owe(
+            &e,
+            &loan,
+            &me,
+            &loan.borrower.clone(),
+            after - before + lost,
+        );
         let cash = token::Client::new(&e, &loan.cash);
         let liquid = cash.balance(&me) - owed(&e).map(|record| record.amount).unwrap_or(0);
         if liquid > 0 && cash.try_transfer(&me, &loan.buyer, &liquid).is_err() {
@@ -971,11 +1075,7 @@ impl WorkingEscrow {
         }
 
         let kept = note_backing(&loan, &pool, &positions);
-        let buyer_cap = if loan.collateral_amount > 0 {
-            (loan.reserve * kept / loan.collateral_amount).min(loan.reserve)
-        } else {
-            0
-        };
+        let buyer_cap = buyer_cap_of(loan.reserve, kept, loan.collateral_amount);
         let lot_is_all = match &auction {
             Some(auction) => {
                 let index = pool.get_reserve(&loan.note).config.index;
@@ -996,7 +1096,7 @@ impl WorkingEscrow {
 
         let cash = token::Client::new(&e, &loan.cash);
         let funds = buyer_cash(&e, &loan, &pool, &me);
-        let usable = if (bad_debt_fill || kept < loan.collateral_amount) && debt > buyer_cap {
+        let usable = if kept < loan.collateral_amount {
             funds.min(buyer_cap)
         } else {
             funds
@@ -1043,29 +1143,25 @@ impl WorkingEscrow {
         require_closed_position(&e, &pool, &me);
 
         // What left the escrow, split between the buyer (up to `usable`) and
-        // the caller's top-up. The stroops Blend's rounding took from the
-        // deposit are the buyer's, not the caller's. The closer's fee is
-        // 0.10% of the debt the closing paid, not of debt Blend moved to its
-        // backstop, and comes only from cash the buyer could still spend
-        // under `usable`, so a buyer whose shares were partly sold never pays
-        // above its cap.
+        // the caller's top-up (`settle_split`). The stroops Blend's rounding
+        // took from the deposit are the buyer's, not the caller's, while the
+        // buyer has cash left. The closer's fee is 0.10% of the debt the
+        // closing paid, not of debt Blend moved to its backstop, and comes
+        // only from cash the buyer could still spend under `usable`, so a
+        // buyer whose shares were partly sold never pays above its cap, even
+        // when the debt left is under it.
         let left = buyer_cash(&e, &loan, &pool, &me);
-        let spent = funds + max_topup - left - lost;
-        let used = (spent - usable).max(0);
-        if used > max_topup {
-            panic_with_error!(&e, EscrowError::TopupTooLow);
-        }
-        let mut due = max_topup - used;
-        if caller != loan.borrower && caller != loan.buyer {
-            let fee = closer_fee(spent.min(debt), usable - (spent - used) - lost);
-            if fee > 0 {
-                due += fee;
-                CloserPaid {
-                    closer: caller.clone(),
-                    fee,
-                }
-                .publish(&e);
+        let earns_fee = caller != loan.borrower && caller != loan.buyer;
+        let (due, fee) = match settle_split(funds, usable, max_topup, left, lost, debt, earns_fee) {
+            Ok(split) => split,
+            Err(error) => panic_with_error!(&e, error),
+        };
+        if fee > 0 {
+            CloserPaid {
+                closer: caller.clone(),
+                fee,
             }
+            .publish(&e);
         }
         pay_or_owe(&e, &loan, &me, &caller, due);
 
@@ -1276,6 +1372,84 @@ mod test {
             0_9500000,
         );
         assert_eq!(ceiling, 855 * 10i128.pow(18));
+    }
+
+    /// Ten million shares at 18 decimals are 10^25 units; at a price of 1.00
+    /// in 14 decimals their value is 10^39, past what an i128 holds. The
+    /// ceiling is still 8,550,000 cash, at 7 decimals or at 18.
+    #[test]
+    fn ceiling_holds_for_shares_at_18_decimals() {
+        let shares = 10_000_000 * 10i128.pow(18);
+        let ceiling = ceiling_of(shares, SCALAR_14, SCALAR_14, 18, 7, 0_9000000, 0_9500000);
+        assert_eq!(ceiling, 8_550_000 * SCALAR_7);
+        let ceiling = ceiling_of(shares, SCALAR_14, SCALAR_14, 18, 18, 0_9000000, 0_9500000);
+        assert_eq!(ceiling, 8_550_000 * 10i128.pow(18));
+        // One unit at 18 decimals is worth less than a stroop: rounded up.
+        assert_eq!(
+            ceiling_of(1, SCALAR_14, SCALAR_14, 18, 7, 0_9000000, 0_9500000),
+            1
+        );
+    }
+
+    /// A buyer's cap with cash and shares both at 18 decimals: half of
+    /// 1,000,000 shares left is half of 1,000,000 cash, though the product
+    /// of the two amounts passes what an i128 holds.
+    #[test]
+    fn buyer_cap_holds_at_18_decimals() {
+        let unit = 10i128.pow(18);
+        let reserve = 1_000_000 * unit;
+        let shares = 1_000_000 * unit;
+        assert_eq!(buyer_cap_of(reserve, shares / 2, shares), reserve / 2);
+        assert_eq!(buyer_cap_of(reserve, shares, shares), reserve);
+        assert_eq!(
+            buyer_cap_of(855 * SCALAR_7, 505 * SCALAR_7, 1_000 * SCALAR_7),
+            431_7750000
+        );
+        assert_eq!(buyer_cap_of(855 * SCALAR_7, 0, 0), 0);
+    }
+
+    /// A frozen pool, a deposit of 700 after a pool loss, a debt of 850 and a
+    /// closer that fronts 900. The cover's fill spends 850 of the 900, and
+    /// the deposit leaves Blend in part, a stroop short. The buyer has
+    /// nothing left to bear that stroop, so the closer's refund is a stroop
+    /// smaller: the escrow never owes more than it holds.
+    #[test]
+    fn settle_split_never_owes_more_than_the_escrow_holds() {
+        let funds = 700 * SCALAR_7;
+        let max_topup = 900 * SCALAR_7;
+        let spent = 850 * SCALAR_7;
+        let lost = 1;
+        let left = funds + max_topup - spent - lost;
+        let (due, fee) = settle_split(funds, funds, max_topup, left, lost, spent, true).unwrap();
+        assert_eq!(fee, 0);
+        assert_eq!(due, left);
+        assert_eq!(due, 750 * SCALAR_7 - 1);
+    }
+
+    /// Blend burns `ceil(amount x 10^12 / b_rate)` bTokens for a withdrawal
+    /// and refuses it unless what it still holds, rounded down, keeps what it
+    /// lends below 100% at 7 decimals. With a bToken worth 2.11 cash units, a
+    /// fixed margin of two stroops let out 19 of 211, which Blend refuses.
+    #[test]
+    fn free_cash_leaves_room_for_blend_rounding_at_a_high_b_rate() {
+        let b_rate = 2_110_000_000_000;
+        let free = free_cash_of(100, b_rate, 189, SCALAR_12);
+        assert!(free > 0);
+        assert!(blend_lets_out(100, b_rate, 189, SCALAR_12, free));
+    }
+
+    /// Blend's check on a withdrawal of `amount`, as `free_cash_of` reads it.
+    pub(crate) fn blend_lets_out(
+        b_supply: i128,
+        b_rate: i128,
+        d_supply: i128,
+        d_rate: i128,
+        amount: i128,
+    ) -> bool {
+        let burnt = (amount * SCALAR_12 + b_rate - 1) / b_rate;
+        let supplied = (b_supply - burnt) * b_rate / SCALAR_12;
+        let lent = (d_supply * d_rate + SCALAR_12 - 1) / SCALAR_12;
+        lent * SCALAR_7 <= supplied * (SCALAR_7 - 1)
     }
 
     #[test]

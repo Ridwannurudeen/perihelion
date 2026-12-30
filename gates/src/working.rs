@@ -863,6 +863,91 @@ fn working_exact_topup_closes_at_full_utilisation() {
     assert!(rounded, "Blend's rounding did not show at any age tried");
 }
 
+/// A bidder takes 5% of the auction at its full bid once the whole lot is on
+/// offer, after 30 days in a pool 80% lent. The debt left sits just under the
+/// buyer's cap for the shares left, by less than the closer's 0.10% fee. The
+/// fee may not push the buyer above that cap: the closer gets what the cap
+/// leaves, and the buyer spends exactly its cap. The escrow before this round
+/// paid the whole fee, 0.81, from the buyer's cash, 0.20 above its cap.
+#[test]
+fn working_closer_fee_stays_inside_the_cap_when_the_debt_left_is_under_it() {
+    let l = funded(CEILING, 30);
+    let f = &l.cf.f;
+    busy(f, 80);
+    l.escrow.open(&COLLATERAL, &LOAN);
+    pass_days(f, 30);
+    f.set_note_price(0_9000000);
+    f.start_note_liquidation(&l.id);
+    let bidder = f.approved_holder(0);
+    f.usdc.admin.mint(&bidder, &(2_000 * SCALAR_7));
+    f.jump_blocks(200);
+    f.set_note_price(0_9000000);
+    f.pool.submit(
+        &bidder,
+        &bidder,
+        &bidder,
+        &vec![
+            &f.env,
+            f.request(REQ_FILL_USER_LIQUIDATION, &l.id, 5),
+            f.request(REQ_REPAY, &f.usdc.id, 2_000 * SCALAR_7),
+        ],
+    );
+    let debt = l.cf.usdc_debt(&l.id);
+    let deposit = l.escrow.deposit();
+    let cap = buyer_cap(f, &l.id);
+    let kept = note_kept(f, &l.id);
+    assert!(kept < COLLATERAL);
+    assert!(debt <= cap, "debt {debt} cap {cap}");
+    assert!(
+        debt + closer_fee(debt, deposit - debt) > cap,
+        "debt {debt} cap {cap} kept {kept} deposit {deposit}"
+    );
+    let stranger = Address::generate(&f.env);
+    sign_settle(&l, &stranger);
+    l.escrow.settle(&stranger, &0);
+    f.env.mock_all_auths();
+    assert_closed(&l);
+    assert_eq!(l.escrow.owed(), None);
+    assert_eq!(f.usdc.token.balance(&stranger), cap - debt);
+    l.escrow.claim();
+    assert_eq!(deposit - f.usdc.token.balance(&l.buyer), cap);
+    assert_eq!(f.gated.token.balance(&l.buyer), kept);
+}
+
+/// At 100% utilisation the borrower repays with more than the debt, as the
+/// app sends it with a 1% margin. Blend nets the repayment against a
+/// withdrawal of the same amount and burns its bTokens rounded up, so the
+/// deposit left can be a stroop or two short. Those stroops are the buyer's,
+/// as in `settle`: the borrower gets back exactly what it sent above the
+/// debt. The escrow before this round returned the borrower that much less.
+/// The test tries loan ages until Blend's rounding shows.
+#[test]
+fn working_repay_refunds_the_borrower_exactly_at_full_utilisation() {
+    let mut rounded = false;
+    for days in 1..30 {
+        let l = opened(30);
+        let f = &l.cf.f;
+        pass_days(f, days);
+        drain(&l.cf);
+        let debt = l.cf.usdc_debt(&l.id);
+        let deposit = l.escrow.deposit();
+        let extra = debt / 100;
+        f.usdc.admin.mint(&l.borrower, &(debt + extra - LOAN));
+        l.escrow.repay(&(debt + extra));
+        assert_closed(&l);
+        assert_eq!(f.usdc.token.balance(&l.borrower), extra, "{days} days");
+        assert_eq!(f.usdc.token.balance(&l.buyer), debt);
+        assert_eq!(l.escrow.owed(), None);
+        let left = l.escrow.deposit() + debt;
+        assert!(left <= deposit && left + 2 >= deposit);
+        if left < deposit {
+            rounded = true;
+            break;
+        }
+    }
+    assert!(rounded, "Blend's rounding did not show at any age tried");
+}
+
 /// Checks finding 5 of the review, which does not hold: the issuer takes back
 /// one stroop of shares in a frozen pool. That alone lets no stranger close.
 /// When the price then dips 0.6%, the escrow's rule lets strangers close, but
