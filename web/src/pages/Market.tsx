@@ -13,15 +13,19 @@ import { sandboxAvailable } from "../lib/site-features";
 
 const blend = "https://api.llama.fi/protocol/blend-pools-v2";
 
-function scanFileUrl(file: string): string | null {
+function repoFileUrl(file: string): string | null {
   try {
     const base =
       typeof __SITE_REPO_URL__ === "string" ? __SITE_REPO_URL__.trim() : "";
     if (!base) return null;
-    return `${base.replace(/\/$/, "")}/blob/HEAD/scripts/market/${file}`;
+    return `${base.replace(/\/$/, "")}/blob/HEAD/${file}`;
   } catch {
     return null;
   }
+}
+
+function scanFileUrl(file: string): string | null {
+  return repoFileUrl(`scripts/market/${file}`);
 }
 
 const issuerAccounts = [
@@ -116,6 +120,8 @@ export default function Market({
 }) {
   const scanUrl = scanFileUrl("holder-scan-2026-12-22.json");
   const scriptUrl = scanFileUrl("holder_scan.py");
+  const replayUrl = repoFileUrl("docs/replay.md");
+  const forkUrl = repoFileUrl("docs/asset-no-approval.md");
   const publicLoans = coveredLoanCount(
     parseLoanEvidence(embeddedLoanEvidence()),
     parseEvidence(embeddedEvidence()),
@@ -279,6 +285,23 @@ export default function Market({
             : sandbox
               ? "Our own covered loans have run locally and in our test sandbox, not yet on our main testnet market."
               : "Our own covered loans have run locally, not yet on a public network."}
+        </p>
+        <p>
+          {replayUrl ? (
+            <a href={replayUrl}>A replay of 14 mainnet take-backs</a>
+          ) : (
+            "A replay of 14 mainnet take-backs (docs/replay.md in the repository)"
+          )}{" "}
+          runs each recorded take-back through a plain Blend pool and ours as a
+          hypothetical loan, not a live loan.{" "}
+          {forkUrl ? (
+            <a href={forkUrl}>A mainnet fork test</a>
+          ) : (
+            "A mainnet fork test (docs/asset-no-approval.md in the repository)"
+          )}{" "}
+          tests opening and repaying loans, freezing shares and taking them
+          back, against the real USDY contract on a copy of mainnet state, with
+          no issuer action and no mainnet transaction.
         </p>
       </section>
       <section id="gap">

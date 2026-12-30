@@ -26,6 +26,32 @@ it("does not deny the sandbox's public loans once the sandbox is deployed", () =
 });
 
 
+it("links the mainnet take-back replay and the USDY mainnet fork, neither a live loan", () => {
+  const plain = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
+  expect(plain).toContain("docs/replay.md in the repository");
+  expect(plain).toContain("docs/asset-no-approval.md in the repository");
+  expect(plain).toContain("as a hypothetical loan, not a live loan.");
+  expect(plain).toContain(
+    "tests opening and repaying loans, freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with no issuer action and no mainnet transaction.",
+  );
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const had = Object.prototype.hasOwnProperty.call(globals, "__SITE_REPO_URL__");
+  const previous = globals.__SITE_REPO_URL__;
+  globals.__SITE_REPO_URL__ = "https://github.com/example/perihelion/";
+  try {
+    const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
+    expect(html).toContain(
+      'href="https://github.com/example/perihelion/blob/HEAD/docs/replay.md"',
+    );
+    expect(html).toContain(
+      'href="https://github.com/example/perihelion/blob/HEAD/docs/asset-no-approval.md"',
+    );
+  } finally {
+    if (had) globals.__SITE_REPO_URL__ = previous;
+    else delete globals.__SITE_REPO_URL__;
+  }
+});
+
 it("starts the sell-or-borrow form on a holder who cannot sell, so the first answer is the loan", () => {
   const html = renderToStaticMarkup(<SellOrBorrow />).replace(/<!-- -->/g, "");
   expect(html).not.toMatch(/type="checkbox"[^>]*checked/);

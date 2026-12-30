@@ -71,3 +71,5 @@ In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stell
 
 - [Site](https://perihelion.gudman.xyz)
 - [Code](https://github.com/Ridwannurudeen/perihelion), [judges' page](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/judges.md), [live market](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/testnet/covered-market.md), [security](https://github.com/Ridwannurudeen/perihelion/blob/main/SECURITY.md)
+- [Replay of 14 mainnet take-backs](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/replay.md): runs each recorded take-back through a plain Blend pool and ours as a hypothetical loan, not a live loan.
+- [USDY on a mainnet fork](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/asset-no-approval.md): tests opening and repaying loans, freezing shares and taking them back, against the real USDY contract on a copy of mainnet state, with no issuer action and no mainnet transaction.
