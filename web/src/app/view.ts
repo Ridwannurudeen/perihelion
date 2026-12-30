@@ -615,26 +615,30 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
     };
   }
 
-  const collect = toCollect(loan);
   const paid = (loan.paid ?? loan.loan) + loan.closerFee;
   const lost = role === "backer" && taken && loan.ending === "paid-by-cash" && paid > loan.fee;
   const waitsForShares =
     frozen && ((role === "borrower" && loan.borrowerShares > 0n) || (role === "backer" && loan.backerShares > 0n));
   // A paid buyer contract collects only what its loan holds, so the deposit comes out of the pool first.
+  // Cash and shares already out of the pool can be collected meanwhile.
   const release = role === "backer" && loan.quote !== null && loan.inPool > 0n;
+  const collect = release ? toCollect({ ...loan, backerCash: loan.backerCash - loan.inPool }) : toCollect(loan);
+  const pool: Button = { action: "release", label: text.loan.release(dollars(loan.inPool)) };
   const main: Button | null =
     role === "borrower" && loan.borrowerShares > 0n && !frozen && !taken
       ? { action: "collectShares", label: text.act.collectShares }
-      : release
-        ? { action: "release", label: text.loan.release(dollars(loan.inPool)) }
-        : role === "backer" && collect
-          ? { action: "collectBacking", label: text.loan.collectCash(collect) }
+      : role === "backer" && collect
+        ? { action: "collectBacking", label: text.loan.collectCash(collect) }
+        : release
+          ? pool
           : waitsForShares
             ? lift
             : null;
   const said = [
     ...(lost ? [text.loan.backerLostText] : []),
-    ...(release ? [text.loan.inPoolText(dollars(loan.inPool))] : []),
+    ...(release
+      ? [collect ? text.loan.inPoolBesideText(dollars(loan.inPool)) : text.loan.inPoolText(dollars(loan.inPool))]
+      : []),
   ];
   return {
     ...base,
@@ -642,7 +646,7 @@ export function loanCard(loan: Loan, viewer: Viewer): LoanCard {
     badge: lost ? { ...badge, tone: "plain" } : badge,
     text: said.length > 0 ? said.join(" ") : null,
     main,
-    second: waitsForShares && main?.action !== "unfreeze" ? lift : null,
+    second: release && main !== pool ? pool : waitsForShares && main?.action !== "unfreeze" ? lift : null,
     settled: main === null,
   };
 }

@@ -230,6 +230,8 @@ export const loan = {
   release: (cash: string) => `Take ${cash} out of the pool`,
   inPoolText: (cash: string) =>
     `Of what you can collect, ${cash} is still a deposit in the lending pool. Take it out of the pool first, then collect. While every dollar in the pool is lent out, it waits for a lender to bring cash.`,
+  inPoolBesideText: (cash: string) =>
+    `Collect what is already out of the pool now. Another ${cash} is still a deposit in the lending pool: take it out, then collect it too. While every dollar in the pool is lent out, it waits for a lender to bring cash.`,
   stranger: "A loan between other people",
   strangerText:
     "It was not repaid in time. So that the lenders never wait for one person, anyone may close it. The locked cash pays them. You earn nothing and pay only the network fee, in test XLM.",

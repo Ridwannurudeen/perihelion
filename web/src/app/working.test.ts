@@ -113,4 +113,24 @@ describe("the two recorded loans of the working-cash market", () => {
     const program = { ...waiting, quote: null };
     expect(loanCard(program, viewer).main?.action).toBe("collectBacking");
   });
+
+  it("lets a paid buyer collect what is already out of the pool while the rest is still in it", () => {
+    // Repaid at 100% utilisation: 8,000 reached the buyer contract, 2,000 waits in the pool.
+    const repaid = { ...recordedLoan("b", "free"), backerCash: 10_000n * U, inPool: 2_000n * U };
+    const card = loanCard(repaid, viewer);
+    expect(card.main).toEqual({ action: "collectBacking", label: text.loan.collectCash("8,000.00") });
+    expect(card.second).toEqual({ action: "release", label: text.loan.release("2,000.00") });
+    expect(card.text).toBe(text.loan.inPoolBesideText("2,000.00"));
+    expect(card.settled).toBe(false);
+    // Closed from the deposit with the shares back: they can be collected too.
+    const shares = { ...repaid, backerCash: 2_000n * U, backerShares: 10_000n * U };
+    expect(loanCard(shares, viewer).main).toEqual({
+      action: "collectBacking",
+      label: text.loan.collectCash("10,000 shares"),
+    });
+    expect(loanCard(shares, viewer).second?.action).toBe("release");
+    // A single stroop left in the pool still leaves the rest collectable.
+    const dust = { ...repaid, inPool: 1n };
+    expect(loanCard(dust, viewer).main).toEqual({ action: "collectBacking", label: text.loan.collectCash(dollars(10_000n * U - 1n)) });
+  });
 });
