@@ -87,9 +87,13 @@ runs "price feed" "$M_oracle" "$(file_hash "$WASM_DIR/$feed.wasm")"
 if [ "$MARKET" = drill ]; then runs "drill desk" "$M_drill" "$(file_hash "$WASM_DIR/drill_desk.wasm")"; fi
 if [ "$MARKET" = earn ]; then runs window "$M_window" "$(file_hash "$WASM_DIR/earn_window.wasm")"; fi
 for pair in "reserveQuote:reserve_quote" "coveredEscrow:covered_escrow"; do
+  if [ "$MARKET" = working ] && [ "$pair" = coveredEscrow:covered_escrow ]; then continue; fi
   name=M_${pair%%:*}WasmHash
   if [ "${!name}" = "$(file_hash "$WASM_DIR/${pair#*:}.wasm")" ]; then ok "${pair%%:*} hash in the market file is the released one"; else fail "${pair%%:*} hash in the market file is ${!name}"; fi
 done
+if [ "$MARKET" = working ]; then
+  if [ "$M_workingEscrowWasmHash" = "$(file_hash "$ESCROW_WASM_FILE")" ]; then ok "the loans' escrow is gates/testdata/working_escrow.wasm"; else fail "workingEscrow hash in the market file is $M_workingEscrowWasmHash"; fi
+fi
 
 # --- who controls what
 reads "admin of the test shares" "$M_controller" "$M_share" admin

@@ -1914,10 +1914,10 @@ stage_pools() {
 # ---------------------------------------------------------------- stage 8 market
 stage_market() {
   if stage_done STAGE_MARKET_DONE; then return 0; fi
-  local esc_hash h
-  esc_hash=$(sha256sum "$WASM_DIR/covered_escrow.wasm" | awk '{print $1}')
+  local esc_hash h escrow_file=${ESCROW_WASM_FILE:-$WASM_DIR/covered_escrow.wasm}
+  esc_hash=$(sha256sum "$escrow_file" | awk '{print $1}')
   save ESCROW_WASM_HASH "$esc_hash"
-  upload_if_needed escrow_wasm_upload "$WASM_DIR/covered_escrow.wasm" "$esc_hash" || return 1
+  upload_if_needed escrow_wasm_upload "$escrow_file" "$esc_hash" || return 1
   if [ -z "${NOTE_DEPLOYED:-}" ]; then
     deploy_salted note_deploy "$WASM_DIR/note.wasm" "$SALT_NOTE" "$NOTE_ADDR" \
       --minter "$COVER_ADDR" --pool "$POOL" --decimals 7 --name Note --symbol NOTE >/dev/null

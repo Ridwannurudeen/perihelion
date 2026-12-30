@@ -46,6 +46,7 @@ export function appMarket(): AppMarket {
     },
     deployedLedger: 10,
     firstLoanIndex: 0,
+    working: false,
   };
 }
 

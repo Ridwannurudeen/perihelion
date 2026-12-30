@@ -45,7 +45,7 @@ fn collateral(cf: &CoverFixture, who: &Address) -> i128 {
 }
 
 /// What the pool's USDC lender can withdraw.
-fn lent(cf: &CoverFixture) -> i128 {
+pub(crate) fn lent(cf: &CoverFixture) -> i128 {
     let supply = cf.f.pool.get_positions(&cf.whale).supply.get(0);
     recovered_underlying(&cf.f, &cf.f.usdc.id, supply.unwrap_or(0))
 }
@@ -57,7 +57,7 @@ fn submit(cf: &CoverFixture, who: &Address, requests: Vec<pool::Request>) -> boo
 /// Supply all of `who`'s USDC, borrow against it and supply the loan again
 /// until the position is `size`, then borrow up to Blend's limit. USDC counts
 /// 0.95 as collateral and 0.95 as debt, and Blend wants health of 1.00001.
-fn build_position(cf: &CoverFixture, who: &Address, size: i128) {
+pub(crate) fn build_position(cf: &CoverFixture, who: &Address, size: i128) {
     let f = &cf.f;
     loop {
         let supply = usdc_balance(cf, who).min(size - collateral(cf, who));
@@ -81,7 +81,7 @@ fn build_position(cf: &CoverFixture, who: &Address, size: i128) {
 }
 
 /// Let interest run until the position can be liquidated.
-fn wait_until_liquidatable(cf: &CoverFixture, who: &Address) {
+pub(crate) fn wait_until_liquidatable(cf: &CoverFixture, who: &Address) {
     wait_until_debt_exceeds(cf, who, &cf.f.usdc.id, 9_025);
 }
 
@@ -95,7 +95,12 @@ fn wait_until_debt_exceeds(cf: &CoverFixture, who: &Address, asset: &Address, li
 
 /// `filler` lets each auction of `who`'s `asset` position decay and takes all
 /// of the collateral for nothing. Blend moves the debt to the backstop.
-fn take_position_for_free(cf: &CoverFixture, who: &Address, filler: &Address, asset: &Address) {
+pub(crate) fn take_position_for_free(
+    cf: &CoverFixture,
+    who: &Address,
+    filler: &Address,
+    asset: &Address,
+) {
     let f = &cf.f;
     while posted(cf, who, asset) > 0 {
         f.start_liquidation_of(asset, who);
@@ -111,7 +116,7 @@ fn take_position_for_free(cf: &CoverFixture, who: &Address, filler: &Address, as
 }
 
 /// Start an auction of backstop LP against all of the backstop's USDC debt.
-fn start_bad_debt_auction(cf: &CoverFixture) -> bool {
+pub(crate) fn start_bad_debt_auction(cf: &CoverFixture) -> bool {
     let f = &cf.f;
     let bid = vec![&f.env, f.usdc.id.clone()];
     let lot = vec![&f.env, f.backstop.backstop_token()];
@@ -122,7 +127,7 @@ fn start_bad_debt_auction(cf: &CoverFixture) -> bool {
     )
 }
 
-fn fill_bad_debt(cf: &CoverFixture, who: &Address) -> bool {
+pub(crate) fn fill_bad_debt(cf: &CoverFixture, who: &Address) -> bool {
     let f = &cf.f;
     let back = &f.backstop.address;
     submit(
@@ -132,7 +137,7 @@ fn fill_bad_debt(cf: &CoverFixture, who: &Address) -> bool {
     )
 }
 
-fn backstop_lp(cf: &CoverFixture) -> i128 {
+pub(crate) fn backstop_lp(cf: &CoverFixture) -> i128 {
     cf.f.backstop.pool_data(&cf.f.pool.address).tokens
 }
 

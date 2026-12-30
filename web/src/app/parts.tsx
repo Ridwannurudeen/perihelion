@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { useMarket, type Busy, type Tab } from "./market";
 import {
   closedEarlyByViewer,
+  closedOtherText,
   clockTime,
   dollars,
   loanCard,
@@ -425,7 +426,7 @@ export function useLoanAction() {
     const closed = {
       borrower: text.done.closeKept(dollars(loan.loan)),
       backer: text.done.close,
-      other: text.done.closeOther,
+      other: closedOtherText(viewer.working),
     };
     const steps: Record<LoanAction, [() => ReturnType<typeof chain.repay>, string]> = {
       repay: [() => chain.repay(loan), text.done.repay],
@@ -444,6 +445,7 @@ export function useLoanAction() {
       cancelBacking: [() => chain.cancelBacking(loan), text.done.cancelBacking],
       openProgramLoan: [() => chain.openProgramLoan(loan), text.done.openProgram],
       repayProgramLoan: [() => chain.repayProgramLoan(loan), text.done.repayProgram],
+      release: [() => chain.release(loan), text.done.release],
       collectBacking: [() => chain.collectBacking(loan), text.done.collect],
     };
     const [step, said] = steps[action];

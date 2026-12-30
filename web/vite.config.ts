@@ -197,7 +197,7 @@ function deploymentFilePlugin(leftOut: readonly string[]): Plugin {
   };
 }
 
-/** APP_MARKET=local: the practice app reads market.local.json and market.drill.local.json. */
+/** APP_MARKET=local: the practice app reads market.local.json, market.drill.local.json and market.working.local.json. */
 function localAppMarketPlugin(): Plugin {
   return {
     name: "perihelion-local-app-market",
@@ -206,6 +206,7 @@ function localAppMarketPlugin(): Plugin {
       return id.split("?")[0]!.endsWith("/src/app/available.ts")
         ? code.replace("./market.testnet.json", "./market.local.json")
             .replace("./market.drill.testnet.json", "./market.drill.local.json")
+            .replace("./market.working.testnet.json", "./market.working.local.json")
         : undefined;
     },
   };

@@ -249,8 +249,10 @@ export function loanFrom(
     shareState: "free",
     debt: 0n,
     paid: null,
+    closerFee: 0n,
     borrowerShares: 0n,
     backerCash: 0n,
+    inPool: 0n,
     backerShares: 0n,
   };
   if (!program) {
@@ -285,6 +287,14 @@ export function loanFrom(
   const owed = (escrow.get("BorrowerGated") as bigint | undefined) ?? 0n;
   const borrowerShares = owed < shares.amount ? owed : shares.amount;
   const cashLeft = sacBalance(find(entries, shareBalanceKey(cash, ref.escrow))).amount;
+  // An escrow whose locked cash works keeps what Blend did not let out as a
+  // deposit in the pool, and may owe a closer its fee from it first.
+  const supplied = position(find(entries, positionsKey(pool, ref.escrow)), "supply", reserve?.config.index ?? 0);
+  if (supplied > 0n && !reserve) throw new Error("The pool's rates could not be read.");
+  const deposit = reserve ? (supplied * reserve.data.b_rate) / RATE_SCALAR : 0n;
+  const closer = escrow.get("Owed") as { amount: bigint } | undefined;
+  const escrowCash = cashLeft + deposit - (closer?.amount ?? 0n);
+  const buyerCash = escrowCash > 0n ? escrowCash : 0n;
   const passing = program
     ? { cash: 0n, shares: 0n }
     : {
@@ -298,8 +308,10 @@ export function loanFrom(
     shareState,
     ending: closing?.ending ?? null,
     paid: closing?.paid ?? null,
+    closerFee: closing?.closerFee ?? 0n,
     borrowerShares,
-    backerCash: cashLeft + passing.cash,
+    backerCash: buyerCash + passing.cash,
+    inPool: deposit < buyerCash ? deposit : buyerCash,
     backerShares: shares.amount - borrowerShares + passing.shares,
   };
 }
@@ -529,6 +541,7 @@ export class MarketReader {
     const snapshot: Snapshot = {
       now: time,
       program: this.market.contracts.desk,
+      working: this.market.working,
       limits: limits ?? DESK_LIMITS,
       pool: reserve ? poolFrom(reserve) : (this.last?.pool ?? { supplied: 0n, borrowed: 0n }),
       account,
@@ -555,6 +568,7 @@ export class MarketReader {
       await this.closings.learn(
         [...closed.values()].map((ref) => ({
           escrow: ref.escrow,
+          borrower: ref.borrower,
           buyer: isProgramLoan(ref) ? ref.backer : ref.quote,
           reserve: ref.reserve,
           notBefore: isProgramLoan(ref)

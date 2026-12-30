@@ -202,8 +202,10 @@ const EXAMPLE: Loan = {
   shareState: "frozen",
   debt: 800n * UNIT,
   paid: null,
+  closerFee: 0n,
   borrowerShares: 0n,
   backerCash: 0n,
+  inPool: 0n,
   backerShares: 0n,
 };
 
@@ -226,7 +228,7 @@ function Welcome() {
       </div>
       <figure className="app-example">
         <figcaption>{text.EXAMPLE_CAPTION}</figcaption>
-        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0 }} />
+        <LoanMap loan={EXAMPLE} viewer={{ me: "you", program: "program", now: 0, working: false }} />
       </figure>
     </header>
   );
@@ -267,15 +269,31 @@ function NoticeBox() {
   );
 }
 
+/** Says at the top of /app?market=working that this is the separate working-cash test. */
+export function WorkingNote() {
+  return (
+    <section className="app-note app-working" data-tone="warn" aria-label={text.working.title}>
+      <h2>{text.working.title}</h2>
+      <p>{text.working.lead}</p>
+      <p>{text.working.risk}</p>
+      <p>
+        <a href={text.working.back.href}>{text.working.back.text}</a>
+      </p>
+    </section>
+  );
+}
+
 function Page({
   tabs,
   drill,
+  working,
   stale,
   reading,
   retry,
 }: {
   tabs: readonly Tab[];
   drill: ReactNode;
+  working: boolean;
   stale: boolean;
   reading: boolean;
   retry: () => void;
@@ -309,6 +327,7 @@ function Page({
           </button>
         </p>
       ) : null}
+      {working ? <WorkingNote /> : null}
       {signedIn ? <AccountBar key={viewer.me} /> : <Welcome />}
       <Tabs tabs={tabs} />
       <NoticeBox />
@@ -332,12 +351,15 @@ export function PracticeApp({
   chain,
   initial,
   drill = null,
+  working = false,
 }: {
   chain: AppChain;
   /** A state to draw at once, for tests. */
   initial?: Snapshot;
   /** The auction drill's own screen, once its market exists. */
   drill?: ReactNode;
+  /** The chain is the working-cash test market, shown as a page of its own. */
+  working?: boolean;
 }) {
   const tabs = drill ? SIX : FIVE;
   return (
@@ -359,7 +381,7 @@ export function PracticeApp({
       )}
     >
       {({ stale, reading, retry }) => (
-        <Page tabs={tabs} drill={drill} stale={stale} reading={reading} retry={retry} />
+        <Page tabs={tabs} drill={drill} working={working} stale={stale} reading={reading} retry={retry} />
       )}
     </MarketProvider>
   );

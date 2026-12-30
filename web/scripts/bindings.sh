@@ -41,5 +41,7 @@ generate cover "$TARGET/wasm32v1-none/release/cover.wasm"
 generate covered-escrow "$TARGET/wasm32v1-none/release/covered_escrow.wasm"
 generate note "$TARGET/wasm32v1-none/release/note.wasm"
 generate title-desk "$TARGET/wasm32v1-none/release/title_desk.wasm"
+# The working-cash market's escrow, from the file its gate tests and deployment use.
+generate working-escrow "$ROOT/gates/testdata/working_escrow.wasm"
 generate pool "$ROOT/blend-wasm/pool.wasm"
 generate oracle "$ROOT/blend-wasm/oracle_mock.wasm"

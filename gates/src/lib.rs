@@ -24,4 +24,5 @@ mod pool_status;
 mod quotes;
 mod standby;
 mod valuation;
+mod working;
 mod yield_cash;

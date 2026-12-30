@@ -3,7 +3,7 @@ import type { Ask } from "../chain-types";
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { AmountField, Choice, FormPress, LoanView, Press, Rows } from "../parts";
-import { backForm, backStage, dollars, money, nameOf, shareCount, termLabel, typed, yearlyFee } from "../view";
+import { backForm, backStage, backWords, dollars, money, nameOf, shareCount, termLabel, typed, yearlyFee } from "../view";
 
 /** Each due loan is a card of its own, and a busy day can leave thirty. */
 const DUE_SHOWN = 2;
@@ -49,6 +49,7 @@ export function Back() {
   const [more, setMore] = useState(false);
   const [allDue, setAllDue] = useState(false);
   const stage = backStage(snapshot, putAway);
+  const words = backWords(snapshot.working);
   const form = backForm(amount, term, snapshot, signedIn);
   /** The terms of a loan that cannot be made are not worked out. */
   const possible = form.problem === null;
@@ -163,7 +164,7 @@ export function Back() {
               ))}
             </dl>
             <p className="app-small">
-              {text.back.waits} <a href="/economics#earning-cash">{text.back.waitsLink}</a>
+              {words.waits} <a href="/economics#earning-cash">{words.waitsLink}</a>
             </p>
           </section>
         </div>
@@ -171,8 +172,8 @@ export function Back() {
       )}
       {stage.due.length > 0 ? (
         <section className="app-due" aria-labelledby="due-loans">
-          <h2 id="due-loans">{text.back.dueList}</h2>
-          <p>{text.back.dueNote}</p>
+          <h2 id="due-loans">{words.dueList}</h2>
+          <p>{words.dueNote}</p>
           {(allDue ? stage.due : stage.due.slice(0, DUE_SHOWN)).map((loan) => (
             <LoanView key={loan.escrow} loan={loan} />
           ))}

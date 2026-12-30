@@ -432,6 +432,7 @@ export function createFakeChain(
     blank: () => ({
       now: Math.floor(Date.now() / 1000),
       program: newState().program,
+      working: false,
       limits: FAKE_LIMITS,
       pool: { supplied: 0n, borrowed: 0n },
       account: null,
@@ -454,7 +455,7 @@ export function createFakeChain(
       const me = session.get()?.address ?? null;
       const shown = (loan: FakeLoan): Loan => {
         const { openedAt: _openedAt, ...rest } = loan;
-        return { ...rest, reserve: loan.shares, debt: debtOf(loan, now) };
+        return { ...rest, reserve: loan.shares, debt: debtOf(loan, now), closerFee: 0n, inPool: 0n };
       };
       const held = me ? state.accounts[me] : undefined;
       const account: Account | null = me
@@ -463,6 +464,7 @@ export function createFakeChain(
       return {
         now,
         program: state.program,
+        working: false,
         limits: FAKE_LIMITS,
         pool: { supplied: state.supplied, borrowed: state.borrowed },
         account,
@@ -690,6 +692,13 @@ export function createFakeChain(
         return { value: null, escrow: found.escrow };
       }),
 
+    // This market's locked cash never sits in a pool, so there is nothing to take out.
+    release: (loan) =>
+      send("release", null, (state) => {
+        const found = find(state, loan.escrow);
+        if (found.state !== "closed") refuse("refused", "WrongState");
+        return { value: null, escrow: found.escrow };
+      }),
     collectBacking: (loan) => collect(loan, "collectBacking", "Collected from a backed loan"),
   };
 }

@@ -87,6 +87,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       scope,
       cashId: contracts.cash,
       poolId: contracts.pool,
+      coverId: contracts.cover,
       deployedLedger: market.deployedLedger,
     }),
     sleep,
@@ -194,6 +195,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     blank: () => ({
       now: Math.floor(Date.now() / 1000),
       program: market.contracts.desk,
+      working: market.working,
       limits: DESK_LIMITS,
       pool: { supplied: 0n, borrowed: 0n },
       account: null,
@@ -241,6 +243,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
     cancelBacking: (loan) => act(() => actions.cancelBacking(loan)),
     openProgramLoan: (loan) => act((me) => actions.openProgramLoan(me, loan)),
     repayProgramLoan: (loan) => act((me) => actions.repayProgramLoan(me, loan)),
+    release: (loan) => act(() => actions.release(loan)),
     collectBacking: (loan) => act(() => actions.collectBacking(loan)),
   };
 }

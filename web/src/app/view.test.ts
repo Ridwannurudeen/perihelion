@@ -56,6 +56,7 @@ const eyes = (snapshot: Snapshot): Viewer => ({
   me: snapshot.account?.address ?? null,
   program: snapshot.program,
   now: snapshot.now,
+  working: snapshot.working,
 });
 
 /** The newest loan as this visitor sees it. */
@@ -409,12 +410,12 @@ it("passes on what the wallet said when nobody declined", () => {
 
 it("does not guess how a closed loan ended", () => {
   const me = "GME";
-  const viewer = { me, program: "CPROGRAM", now: 1000 };
+  const viewer = { me, program: "CPROGRAM", now: 1000, working: false };
   const closed: Loan = {
     escrow: "CLOAN", quote: "CQUOTE", borrower: "GOTHER", backer: me,
     shares: 1000n * U, loan: 800n * U, reserve: 1000n * U, fee: U, maturity: 900, drawBy: 100,
-    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null,
-    borrowerShares: 0n, backerCash: 200n * U, backerShares: 0n,
+    state: "closed", ending: null, shareState: "taken-back", debt: 0n, paid: null, closerFee: 0n,
+    borrowerShares: 0n, backerCash: 200n * U, inPool: 0n, backerShares: 0n,
   };
   const card = loanCard(closed, viewer);
   expect(card).toMatchObject({
@@ -436,7 +437,7 @@ it("does not guess how a closed loan ended", () => {
 
 describe("closedEarlyByViewer", () => {
   const closed = { escrow: "CLOAN", borrower: "GME", backer: "CPROGRAM", ending: "paid-by-cash", maturity: 2000 } as Loan;
-  const at = (me: string, now: number) => ({ me, program: "CPROGRAM", now });
+  const at = (me: string, now: number) => ({ me, program: "CPROGRAM", now, working: false });
 
   it("is true only for the borrower, on a loan paid from the locked cash, before the due time", () => {
     expect(closedEarlyByViewer(closed, at("GME", 1000), null)).toBe(true);

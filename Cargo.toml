@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/cover", "contracts/cover-standin", "contracts/covered-escrow", "contracts/dealer-exit", "contracts/dealer-holder", "contracts/drill-desk", "contracts/drill-oracle", "contracts/earn-oracle", "contracts/earn-window", "contracts/guarded-feed", "contracts/issuer-controller", "contracts/loan-escrow", "contracts/note", "contracts/open-desk", "contracts/pool-governor", "contracts/reserve-quote", "contracts/sandbox-desk", "contracts/sandbox-oracle", "contracts/sandbox-seat", "contracts/standby-desk", "contracts/standby-escrow", "contracts/standby-factory", "contracts/title-desk", "contracts/title-escrow", "contracts/valuation-guard", "gates", "sandbox-gates"]
+members = ["contracts/cover", "contracts/cover-standin", "contracts/covered-escrow", "contracts/dealer-exit", "contracts/dealer-holder", "contracts/drill-desk", "contracts/drill-oracle", "contracts/earn-oracle", "contracts/earn-window", "contracts/guarded-feed", "contracts/issuer-controller", "contracts/loan-escrow", "contracts/note", "contracts/open-desk", "contracts/pool-governor", "contracts/reserve-quote", "contracts/sandbox-desk", "contracts/sandbox-oracle", "contracts/sandbox-seat", "contracts/standby-desk", "contracts/standby-escrow", "contracts/standby-factory", "contracts/title-desk", "contracts/title-escrow", "contracts/valuation-guard", "contracts/working-escrow", "gates", "sandbox-gates"]
 
 [workspace.dependencies]
 soroban-sdk = "=30.0.0"

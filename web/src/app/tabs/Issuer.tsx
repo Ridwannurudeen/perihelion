@@ -1,7 +1,7 @@
 import * as text from "../copy";
 import { useMarket } from "../market";
 import { LoanView, Press } from "../parts";
-import { dollars, issuerLoans, shareCount, untouchedLoan } from "../view";
+import { dollars, issuerLoans, issuerOrders, shareCount, untouchedLoan } from "../view";
 
 const UNIT = 10_000_000n;
 
@@ -56,7 +56,7 @@ export function Issuer() {
         <section className="app-side app-ends" aria-labelledby="orders">
           <h2 id="orders">{text.issuer.steps}</h2>
           <dl>
-            {text.issuer.orders.map(({ name, text: what }) => (
+            {issuerOrders(snapshot.working).map(({ name, text: what }) => (
               <div key={name}>
                 <dt>{name}</dt>
                 <dd>{what}</dd>

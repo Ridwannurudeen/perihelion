@@ -1,0 +1,112 @@
+{
+  "cover": "CC7TTU6RIGCVFKRBJHIHDC3IV3PJLFN7IYPREDAK7TWSUANZL646MUV5",
+  "loans": {
+    "a": {
+      "borrowed": "8000.0000000",
+      "buyerCollected": "1991.9996819",
+      "buyerContract": "CCTIFJHHS4ZYAVWLF3BWOCLHSVZFCIEYRUQWCY6ODM3PQTHDMHSWPQJ5",
+      "closedBy": "GD5DME67O3YVXO2RKBVRD23ARJCOC2SC74VHLCVRWECMMUM6AFVG2CKL",
+      "closer": "GD5DME67O3YVXO2RKBVRD23ARJCOC2SC74VHLCVRWECMMUM6AFVG2CKL",
+      "closerFee": "8.0000003",
+      "deposited": "10000.0000000",
+      "escrow": "CCIZAFD2QP4RMUGLTW4PMF2ERXHHOYAF7TTGLVBX6MLMMVTU74EGAILS",
+      "leftInPoolAtClosing": "0.0000000",
+      "sharesPledged": "10000.0000000",
+      "transactions": {
+        "ask": {
+          "hash": "949a798a5a08fc40ce694dcf8d5374548794b21f0c36e90ba0f1718b6e6864a7",
+          "ledger": 6505268,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T13:13:21Z",
+          "unix": 1798550001
+        },
+        "back": {
+          "hash": "aaf6df1d07b8f7eb55973b9874d462cb23d0d489c11942349bcaefaedda7cb6e",
+          "ledger": 6505272,
+          "source": "GDY6TRI4BVVRENEW2PHJSV37AU6WQM7J6JHKDHCL2GM6D2UMCSRTESO7",
+          "time": "2026-12-29T13:13:41Z",
+          "unix": 1798550021
+        },
+        "collect": {
+          "hash": "6e06a5569cabb4f9c5df2d9321233ea6c3422054b75ee79616235fd01d9ef7c6",
+          "ledger": 6505307,
+          "source": "GDY6TRI4BVVRENEW2PHJSV37AU6WQM7J6JHKDHCL2GM6D2UMCSRTESO7",
+          "time": "2026-12-29T13:16:36Z",
+          "unix": 1798550196
+        },
+        "draw": {
+          "hash": "5b98a5791854a6cb8419badf91bd25ee855ad164cade6e30abe94fe877487b0b",
+          "ledger": 6505278,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T13:14:11Z",
+          "unix": 1798550051
+        },
+        "settle": {
+          "hash": "7ae693977b030ecfbac483a6aad06cf810e75978b5f7dd6ae8f6aaa165e701cf",
+          "ledger": 6505303,
+          "source": "GD5DME67O3YVXO2RKBVRD23ARJCOC2SC74VHLCVRWECMMUM6AFVG2CKL",
+          "time": "2026-12-29T13:16:16Z",
+          "unix": 1798550176
+        },
+        "take_back": {
+          "hash": "698fb597ac76b86d089552bd00ec35a761c7bcff45483bd278abdffe061969d0",
+          "ledger": 6505295,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T13:15:36Z",
+          "unix": 1798550136
+        }
+      }
+    },
+    "b": {
+      "borrowed": "8000.0000000",
+      "buyerCollected": "10000.0000040",
+      "buyerContract": "CCR5TYVFXYPRJWHIF4CHCRFXM6OHZ3BDCDDKOZE2L2SJXB2P6B5KSX6B",
+      "deposited": "10000.0000000",
+      "escrow": "CCHMJCXWZ5YZWO5NRDGU6YNNIQIJPZU5GPM4J4GMV3C7UKKFBCNOVHUL",
+      "leftInPoolAtClosing": "0.0000000",
+      "sharesPledged": "10000.0000000",
+      "transactions": {
+        "ask": {
+          "hash": "b0f4a88ece4c37d17f73cb203384106e7d1eb9282ed74b712fa990d76b900fb3",
+          "ledger": 6505319,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T13:17:36Z",
+          "unix": 1798550256
+        },
+        "back": {
+          "hash": "e3ce9d150c794b253a43a9c479ecba2b46df17585af4f394bb9734a490344526",
+          "ledger": 6505322,
+          "source": "GDY6TRI4BVVRENEW2PHJSV37AU6WQM7J6JHKDHCL2GM6D2UMCSRTESO7",
+          "time": "2026-12-29T13:17:51Z",
+          "unix": 1798550271
+        },
+        "collect": {
+          "hash": "23125bf28b3fea75af5dcb853514896a91683a68b8d54827934e22db420f79aa",
+          "ledger": 6506056,
+          "source": "GDY6TRI4BVVRENEW2PHJSV37AU6WQM7J6JHKDHCL2GM6D2UMCSRTESO7",
+          "time": "2026-12-29T14:19:01Z",
+          "unix": 1798553941
+        },
+        "draw": {
+          "hash": "dd605d5546cb0899110e65dafbd933c06ea1194a62ce5e45ad6ca01183f88801",
+          "ledger": 6505327,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T13:18:16Z",
+          "unix": 1798550296
+        },
+        "repay": {
+          "hash": "5ed3804c307215a9b76cf4e9f9e52180a1b8d4adf10284f0e44d6c81099537c6",
+          "ledger": 6506051,
+          "source": "GC3RSO36NX53CLJB63XKQMEV7NHTYJJCYUEX3KIZ6TKO3KMWZMAD4C3L",
+          "time": "2026-12-29T14:18:36Z",
+          "unix": 1798553916
+        }
+      }
+    }
+  },
+  "market": "working",
+  "network": "testnet",
+  "pool": "CA4JA4TCFPJXVYKT5C4EEJ4UUMW2W2LIEIMU37I52WIH7CQMQC7DOS5N",
+  "schemaVersion": 1,
+  "workingEscrowWasmHash": "255999e69b7f2f9a2670f8ed1c51fb5b7bef5b511ee15df27c0580528633e35a"
+}
