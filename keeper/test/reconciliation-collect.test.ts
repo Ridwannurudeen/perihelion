@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   pooledNotes: 5_000_000_000n,
   pooledGated: 4_000_000_000n,
   noteBalance: null as null | ((id: string) => bigint),
+  noTrustline: null as null | string,
   positions: null as null | ((address: string) => unknown),
   getHealth: vi.fn(),
   getLatestLedger: vi.fn(),
@@ -86,6 +87,9 @@ vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
       from: (options: { contractId: string }) => ({
         balance: async ({ id }: { id: string }) => {
           const ledger = mocks.ledger.tx;
+          if (options.contractId === mocks.ids.gated && id === mocks.noTrustline) {
+            throw new Error('Transaction simulation failed: "HostError: Error(Contract, #13)"');
+          }
           if (options.contractId === mocks.ids.note && mocks.noteBalance) {
             return txResult(mocks.noteBalance(id), ledger);
           }
@@ -97,7 +101,12 @@ vi.mock("@stellar/stellar-sdk/contract", async (importOriginal) => {
           }
           return txResult(0n, ledger);
         },
-        authorized: async () => txResult(true, mocks.ledger.tx),
+        authorized: async ({ id }: { id: string }) => {
+          if (options.contractId === mocks.ids.gated && id === mocks.noTrustline) {
+            throw new Error('Transaction simulation failed: "HostError: Error(Contract, #13)"');
+          }
+          return txResult(true, mocks.ledger.tx);
+        },
       }),
     },
   };
@@ -269,9 +278,24 @@ describe("reconciliation CLI collection pipeline", () => {
     mocks.pooledNotes = 5_000_000_000n;
     mocks.pooledGated = 4_000_000_000n;
     mocks.noteBalance = null;
+    mocks.noTrustline = null;
     mocks.positions = null;
     mocks.serverUrls = [];
     mocks.ledgerEntries = new Map();
+    // The pool's contract instance, which the collection checks before any call.
+    const poolInstanceKey = contractKey(mocks.ids.pool, xdr.ScVal.scvLedgerKeyContractInstance());
+    mocks.ledgerEntries.set(
+      poolInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        poolInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [],
+          }),
+        ),
+      ),
+    );
     mocks.ledgerBatches = [];
     mocks.eventCalls = [];
     mocks.loadKeeperKeypair.mockClear();
@@ -611,6 +635,20 @@ describe("reconciliation CLI collection pipeline", () => {
     expect(lines.join("\n")).toContain("rpc=https://rpc.example.com");
   });
 
+  it("names the cover that is not on the ledger instead of failing a contract call", async () => {
+    // deployments/testnet.json lists a cover address that was predicted but
+    // never deployed. Simulating any cover call then fails with this error.
+    const missingValue = new Error('Transaction simulation failed: "HostError: Error(Storage, MissingValue)"');
+    mocks.loanAt = async () => {
+      throw missingValue;
+    };
+    wireServerMocks();
+    await expect(reconcileConfiguredHolder(account(2100))).rejects.toThrow(
+      `contracts.cover ${mocks.ids.cover} is not on the ledger of the local network`,
+    );
+    expect(mocks.eventCalls).toEqual([]);
+  });
+
   it("keeps extra holders with their provided source only", () => {
     const configured = account(2001);
     const provided = account(2002);
@@ -847,6 +885,182 @@ describe("reconciliation CLI collection pipeline", () => {
     expect(report.coverage.consistent).toBe(true);
     expect(report.coverage.complete).toBe(true);
     expect(report.coverage.inconsistencies).toEqual([]);
+  });
+
+  it("books an issuer take-back from an escrow as an exit to the issuer", async () => {
+    const holder = account(3007);
+    const borrower = account(3008);
+    const buyer = account(3009);
+    const issuer = account(3010);
+    const escrow = escrowAddressForCounter(mocks.ids.cover, 0, PASS);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.loanAt = async (index) => ({
+      result: index === 0 ? escrow : null,
+      ledger: mocks.ledger.tx,
+    });
+    mocks.escrowLoan = () => ({
+      cover: mocks.ids.cover,
+      pool: mocks.ids.pool,
+      gated: mocks.ids.gated,
+      note: mocks.ids.note,
+      cash: mocks.ids.cash,
+      borrower,
+      buyer,
+      reserve: ONE * 17n,
+      collateral_amount: ONE * 20n,
+      borrowed: ONE * 16n,
+      maturity: 0n,
+      status: 2,
+    });
+    wireServerMocks();
+    const deposit = apiEvent({
+      contractId: mocks.ids.gated,
+      id: "0000000000000000005000-0000000000",
+      ledger: 20_000,
+      topic: [
+        xdr.ScVal.scvSymbol("transfer"),
+        new Address(borrower).toScVal(),
+        new Address(escrow).toScVal(),
+        xdr.ScVal.scvString(`GATED:${issuer}`),
+      ],
+      value: nativeToScVal(ONE * 20n, { type: "i128" }),
+    });
+    // The shape of the recorded testnet take-back c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de.
+    const takeBack = apiEvent({
+      contractId: mocks.ids.gated,
+      id: "0000000000000000006000-0000000000",
+      ledger: 21_000,
+      topic: [
+        xdr.ScVal.scvSymbol("clawback"),
+        new Address(escrow).toScVal(),
+        xdr.ScVal.scvString(`GATED:${issuer}`),
+      ],
+      value: nativeToScVal(ONE * 20n, { type: "i128" }),
+    });
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      const ids = request.filters[0]?.contractIds ?? [];
+      return eventResponse(
+        ids.includes(mocks.ids.gated) && request.startLedger !== undefined
+          ? [deposit, takeBack]
+          : [],
+        cursorFor(mocks.ledger.latest),
+      );
+    });
+    seedCoverInstance();
+    const escrowInstanceKey = contractKey(escrow, xdr.ScVal.scvLedgerKeyContractInstance());
+    mocks.ledgerEntries.set(
+      escrowInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        escrowInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [],
+          }),
+        ),
+      ),
+    );
+    const report = await reconcileConfiguredHolder(holder);
+    const loan = report.loans[0];
+    if (!loan) throw new Error("missing taken-back loan");
+    expect(loan.escrowCustody.exits).toHaveLength(1);
+    expect(loan.escrowCustody.exits[0]).toMatchObject({
+      quantity: ONE * 20n,
+      recipient: issuer,
+      destination: "issuer",
+      reason: "issuer_take_back",
+    });
+    expect(loan.escrowCustody.flowDifference).toBe(0n);
+    expect(loan.finalDelivery.status).toBe("taken_back_by_issuer");
+    expect(report.coverage.warnings.join(" ")).not.toMatch(/flow difference/);
+    expect(report.holders.map((entry) => entry.address)).not.toContain(issuer);
+  });
+
+  it("reads an account with no GATED trustline as holding none instead of a failed read", async () => {
+    const holder = account(3011);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.noTrustline = holder;
+    // Some NOTE keeps the account in the holder list.
+    mocks.noteBalance = (id) => (id === holder ? ONE * 5n : 0n);
+    wireServerMocks();
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const entry = report.holders.find((item) => item.address === holder);
+    expect(entry?.balances.gated.value).toBe(0n);
+    expect(entry?.recipientAuthorization.gated.authorized).toBe(false);
+    expect(report.coverage.missingEvidence).toEqual([]);
+    expect(report.coverage.notes).toContain(
+      `holder ${holder} has no GATED trustline, so it holds no GATED and is not authorized on GATED.`,
+    );
+    expect(report.coverage.complete).toBe(true);
+  });
+
+  it("marks coverage incomplete when RPC retention passes ledgers it had not read yet", async () => {
+    const holder = account(3012);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.noteBalance = (id) => (id === holder ? ONE * 5n : 0n);
+    wireServerMocks();
+    // The health read said ledger 1 was kept; by the first event read the RPC keeps 15000 on.
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      if (request.startLedger !== undefined && request.startLedger < 15_000) {
+        throw {
+          code: -32600,
+          message: "startLedger must be within the ledger range: 15000 - 25000",
+        };
+      }
+      return eventResponse([], cursorFor(mocks.ledger.latest));
+    });
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    expect(report.coverage.consistent).toBe(true);
+    expect(report.coverage.complete).toBe(false);
+    expect(report.coverage.warnings).toContain(
+      `RPC event retention moved to ledger 15000 before ledgers 1 to 14999 were read for ${mocks.ids.gated}; events in those ledgers are missing`,
+    );
+  });
+
+  it("starts the event read an hour of ledgers after the RPC's oldest so a slow run loses none", async () => {
+    const holder = account(3013);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.noteBalance = (id) => (id === holder ? ONE * 5n : 0n);
+    wireServerMocks();
+    mocks.getHealth.mockImplementation(() => ({
+      status: "healthy",
+      oldestLedger: 1_000,
+      latestLedger: mocks.ledger.latest,
+      ledgerRetentionWindow: 24_000,
+      latestLedgerCloseTime: "1797693747",
+      oldestLedgerCloseTime: "1797690000",
+    }));
+    // By the first event read the RPC has dropped ten more ledgers.
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      if (request.startLedger !== undefined && request.startLedger < 1_010) {
+        throw {
+          code: -32600,
+          message: "startLedger must be within the ledger range: 1010 - 25000",
+        };
+      }
+      return eventResponse([], cursorFor(mocks.ledger.latest));
+    });
+    seedCoverInstance();
+    const report = await reconcileConfiguredHolder(holder);
+    const starts = mocks.eventCalls
+      .map((call) => call.startLedger)
+      .filter((ledger): ledger is number => ledger !== undefined);
+    expect(Math.min(...starts)).toBe(1_720);
+    expect(report.coverage.eventWindow.oldestLedger).toBe(1_720);
+    expect(report.coverage.warnings).toEqual([
+      "RPC event retention starts at ledger 1000; events are read from ledger 1720, so events before that ledger are not read",
+    ]);
+    expect(report.coverage.complete).toBe(true);
   });
 
   it("marks coverage inconsistent when values keep changing across retries", async () => {

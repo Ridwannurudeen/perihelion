@@ -96,32 +96,33 @@ describe("landing links", () => {
   it("opens with the claim and its picture, then the proof, the buyer, the price and the live question", () => {
     const html = renderToStaticMarkup(createElement(Landing, { evidence: null }));
     expect(html).toContain(
-      "<h1>If the shares freeze, locked cash repays the lender.</h1>",
+      "<h1>The issuer can take the shares back, and the lender is still paid.</h1>",
     );
     expect(html).toContain(
-      "A fund company (the issuer) can freeze its shares or take them back. If the borrower then does not pay, the lender may have nothing to sell.",
+      "A fund company (the issuer) can take its shares back or freeze them, leaving a lender nothing to sell.",
     );
     expect(html).toContain(
-      "Before a loan against fund shares opens, a buyer who wants those shares at a discount locks at least the loan amount in cash. If the fund company freezes the shares or takes them back, that cash can repay the lender once the loan is due.",
+      "So before a loan opens, a buyer locks at least the loan amount in USDC in that loan&#x27;s own contract. That cash repays the lender; after a take-back the buyer loses it.",
     );
     expect(html).toContain("Stellar testnet, test money, our own accounts.");
     for (const step of [
       "1. A buyer locks cash. Then the loan opens.",
-      "2. The fund company freezes or takes back the shares.",
-      "3. Loan due: locked cash repays the lender. Frozen: the buyer waits. Taken back: the buyer loses.",
+      "2. The fund company takes the shares back, or freezes them.",
+      "3. Locked cash repays the lender. Taken back: the buyer loses. Frozen: the buyer waits.",
     ])
       expect(html).toContain(`<p>${step}</p>`);
     expect(html).toContain(
-      "The lender is a pool on Blend, a lending protocol on Stellar, and the cash is USDC. The buyer is, for example, a dealer. The borrower can repay, or close the loan from the locked cash, at any time. Once the loan is due or in liquidation, anyone can close it from that cash.",
+      "The lender is a pool on Blend, a lending protocol on Stellar, and the cash is USDC. The buyer is, for example, a dealer. The borrower can repay, or close the loan from the locked cash, at any time. Once the loan is due or in liquidation, anyone can close it from that cash; if the cash does not cover the interest, whoever closes adds the rest. A take-back from one loan leaves every other open loan alone.",
     );
     const order = [
       "<h1>",
       'class="loan-steps"',
       'class="intro-detail"',
       'id="proof"',
-      "<h2>The issuer froze the shares. The loan still closed.</h2>",
+      "<h2>The issuer took the shares back or froze them. Each loan still closed.</h2>",
       'id="buyer"',
       'id="borrower"',
+      'id="plain-blend"',
       'id="price"',
       'id="live-proof"',
     ].map((mark) => html.indexOf(mark));
@@ -259,9 +260,9 @@ describe("landing links", () => {
     };
     const html = render(neighbour);
     const proof = html.slice(html.indexOf('id="proof"'), html.indexOf('class="proof-columns'));
-    expect(proof).toContain("<h2>The issuer froze the shares. The loan still closed.</h2>");
+    expect(proof).toContain("<h2>The issuer took the shares back or froze them. Each loan still closed.</h2>");
     expect(proof).toContain(
-      "On testnet our test issuer froze one loan&#x27;s shares and took back another&#x27;s. Both loans closed, and a third open loan was untouched.",
+      "On testnet our test issuer took back one loan&#x27;s shares and froze another&#x27;s. Both loans closed, and a third open loan was untouched.",
     );
     expect(html).toContain(
       "The issuer took the shares back, a separate test account closed the loan, and the lenders were repaid.",

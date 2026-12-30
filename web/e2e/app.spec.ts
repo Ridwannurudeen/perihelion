@@ -132,6 +132,23 @@ test("a freeze turns the loan cold, and the locked cash pays the lenders", async
   await expect(loan(page)).toContainText("Lenders paid in full");
 });
 
+test("a take-back leaves the loan with no shares, and the locked cash still pays the lenders", async ({ page }) => {
+  await start(page);
+  await press(page, /^Borrow 800/);
+  await expect(main(page).getByRole("heading", { name: "What if the fund takes these shares back?" })).toBeVisible();
+  await press(page, "Take the shares back");
+  await reloaded(page, "The fund took your shares");
+  await press(page, "Let the locked cash pay");
+  await expect(notice(page)).toContainText("You keep the 800.00 test dollars");
+  await reloaded(page, "The lenders were paid in full");
+  await expect(loan(page)).toContainText("Paid in full");
+  await expect(loan(page)).toContainText(/Lost 7\d\d\.\d\d test dollars/);
+  await expect(loan(page).getByRole("link", { name: /^took a loan's shares back/ })).toHaveAttribute("href", /\/tx\/c2331307[0-9a-f]{56}$/);
+  await expect(loan(page).getByRole("link", { name: /^closed it once it was due/ })).toHaveAttribute("href", /\/tx\/34524292[0-9a-f]{56}$/);
+  await tab(page, "My positions");
+  await expect(main(page)).toContainText("Took the shares back");
+});
+
 test("a button works from the moment it appears, while the history is still being read", async ({ page, context }) => {
   let saved: string | null = null;
   await context.exposeFunction("perihelionFakeLoad", async () => {
@@ -170,7 +187,7 @@ test("a lifted freeze, a repay under a freeze, and shares taken away", async ({ 
   await expect(balance(page, "Test shares")).toContainText("10,000");
   await press(page, "Borrow again");
   await press(page, /^Borrow 800/);
-  await press(page, "Take the shares away instead");
+  await press(page, "Take the shares back");
   await press(page, "Let the locked cash pay");
   await expect(loan(page)).toContainText(/Lost 7\d\d\.\d\d test dollars/);
 });
@@ -445,7 +462,7 @@ test("an amount no buyer can lock shows no figures for it", async ({ page }) => 
   await expect(main(page)).toContainText("Your cash pays the lenders about 800.00.");
 });
 
-test("the keyboard alone borrows, freezes and closes", async ({ page }) => {
+test("the keyboard alone borrows, takes the shares back and closes", async ({ page }) => {
   await page.goto(APP);
   await expect(main(page).getByRole("button", { name: START }).first()).toBeVisible();
   await page.keyboard.press("Tab");
@@ -460,7 +477,7 @@ test("the keyboard alone borrows, freezes and closes", async ({ page }) => {
     }
     throw new Error(`The keyboard never reached ${String(name)}`);
   };
-  for (const name of [START, /^Borrow 800/, "Freeze the shares", "Let the locked cash pay"]) {
+  for (const name of [START, /^Borrow 800/, "Take the shares back", "Let the locked cash pay"]) {
     await goTo(name);
     await page.keyboard.press("Enter");
     // The answer takes the focus, so the next Tab goes on from there.
@@ -479,7 +496,7 @@ test("the balances and the loan's title are on a phone's screen after every step
   await press(page, START);
   for (const [name, title] of [
     [/^Borrow 800/, /You owe/],
-    ["Freeze the shares", "Your shares are frozen"],
+    ["Take the shares back", "The fund took your shares"],
     ["Let the locked cash pay", "The lenders were paid in full"],
   ] as const) {
     await press(page, name);
@@ -512,7 +529,7 @@ for (const width of [320, 360, 375, 414, 768, 1024, 1280, 1440])
     await expectTidy(page, "locked");
     await press(page, "Let our program borrow");
     await tab(page, "Issuer");
-    await press(page, "Take the shares away instead");
+    await press(page, "Take the shares back");
     await expectTidy(page, "taken");
     await advance(page, 400);
     await page.reload();

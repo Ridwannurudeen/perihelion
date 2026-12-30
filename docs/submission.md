@@ -1,26 +1,20 @@
 # Perihelion
 
-**If the shares freeze, locked cash repays the lender.**
+**The issuer can take the shares back, and the lender is still paid.**
 
-Before a loan against tokenized fund shares opens, a buyer who wants the shares at a discount locks at least as much USDC as is lent. If the fund company (the issuer) freezes or takes back the shares, that cash can repay the lender once the loan is due. If frozen, the buyer waits; if taken back, it loses the cash used. Stellar testnet, test money, our own accounts.
+Before a loan against tokenized fund shares opens, a buyer who wants the shares at a discount locks at least as much USDC as is lent, in that loan's own contract. If the fund company (the issuer) takes the shares back, that cash repays the lender, and the buyer loses it. A freeze ends the same way, except that the buyer gets the shares once the freeze is lifted. Stellar testnet, test money, our own accounts.
 
-The borrower can close the loan from that cash at any time. Once it is due or in liquidation, anyone can. The lender is a pool on Blend, a Stellar lending protocol.
-
-**Plain Blend with the same cash locked can also be repaid in a freeze.** Ours differs in three ways, on Blend's unchanged code:
-
-- **The shares never enter the pool.** Each loan's own contract holds them.
-- **The issuer never has to approve the pool,** only our `cover` contract, each loan's contract and anyone receiving shares.
-- **One loan's take-back leaves other open loans alone.** Bidders who won shares in liquidations do share losses.
+The borrower can close the loan from that cash at any time. Once it is due or in liquidation, anyone can, and whoever closes adds any interest the cash does not cover. A take-back from one loan leaves every other open loan alone. The lender is a pool on Blend, a Stellar lending protocol, with Blend's code unchanged.
 
 ## Try it
 
-No wallet, about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Freeze the shares" and "Let the locked cash pay". The lenders are paid while the shares stay frozen. This demo closes the loan early: you do it, as the borrower, before it is due. The recorded proof below is a close after the due time, by a separate account. Then [compare it with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there a freeze stops the payment.
+No wallet, about a minute. In [the app](https://perihelion.gudman.xyz/app) press "Start with a free test account", "Borrow 800.00 test dollars", "Take the shares back" and "Let the locked cash pay". The lenders are paid in full from the locked cash while the shares are gone. "Freeze the shares" sits under the take-back button. This demo closes the loan early: you do it, as the borrower, before it is due. The recorded proof below is a close after the due time, by a separate account. Then [compare a freeze with a loan whose buyer pays only when it gets the shares](https://perihelion.gudman.xyz/try): there a freeze stops the payment.
 
 In the same app you can repay and get your shares back, [back a loan](https://perihelion.gudman.xyz/app?tab=back) with your own test cash, [take the shares back as the issuer](https://perihelion.gudman.xyz/app?tab=issuer), [cut or stop the price](https://perihelion.gudman.xyz/app?tab=drill) and still close the loan, [lend](https://perihelion.gudman.xyz/app?tab=lend), and close a stranger's loan once due. Each step is a testnet transaction with a link. Our program plays whoever is missing.
 
 ## Proof
 
-These runs are on public testnet, on our own copy of Blend v2. Our test account playing the issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) one loan's shares, and another of our test accounts [closed the loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. The same test issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) another loan's shares. That loan [closed too](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) ([every step](https://perihelion.gudman.xyz/app?loan=clawback)): its buyer lost the locked cash, the closing account paid the interest, and a third open loan was untouched. These two loans lent 17 test USDC each; four more with a paid buyer lent 850 each. Another loan was [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195). One [closed](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d) after a late bidder took 99% of it in a liquidation auction: 1.1254004 USDC of its debt fell on Blend's backstop, the pool's safety fund, and we repaid it. If Stellar Expert says "not found", put the hash after `https://horizon-testnet.stellar.org/transactions/`.
+These runs are on public testnet, on our own copy of Blend v2. Our test account playing the issuer [took back](https://stellar.expert/explorer/testnet/tx/c2331307e0a5bd673e48a0296246f1d7dca87da42e787db6fff9aa8f244fd8de) one loan's shares. Once it was due, another of our test accounts [closed the loan](https://stellar.expert/explorer/testnet/tx/34524292801347c79ae0b83e8fab918c8a515e7862699dd60bd3c45eb13916c7) ([every step](https://perihelion.gudman.xyz/app?loan=clawback)) and the lenders were repaid: its buyer lost the locked cash, the closing account paid 0.0000066 USDC of interest, and a third open loan was untouched. The same test issuer [froze](https://stellar.expert/explorer/testnet/tx/326831b4696af2faec026b6f52eb14a9a90613dfb2e8e2cd9e84391100dcba50) another loan's shares, and the same account [closed that loan](https://stellar.expert/explorer/testnet/tx/b96b3c7e23b7e60e8060920b4ba88e8d38b3970930cf9e1dfbf99bd05445f26c) with nothing but cash locked before it began. These two loans lent 17 test USDC each; four more with a paid buyer lent 850 each. Another loan was [repaid](https://stellar.expert/explorer/testnet/tx/35543ebeb7de8aae07927c1061267f68affab07113a8234a322c96575d63b195). One [closed](https://stellar.expert/explorer/testnet/tx/90969ab99fd51025ffd6a51d91dd43a3517c8c8eac2fceef108a7812bcf81e3d) after a late bidder took 99% of it in a liquidation auction: 1.1254004 USDC of its debt fell on Blend's backstop, the pool's safety fund, and we repaid it. If Stellar Expert says "not found", put the hash after `https://horizon-testnet.stellar.org/transactions/`.
 
 In a local test of two frozen loans with equal cash locked, the same kind of call closed only the covered one. The other keeps its shares in Blend, and its call also withdraws them; repaying alone works. Our 380-test suite runs on mainnet's Blend pool, factory and backstop files.
 
@@ -39,7 +33,7 @@ The fee needs a separate contract, and an issuer that uses our `issuer-controlle
 
 ## Who could borrow first
 
-**Lenders have said what stops them,** though not about us. The head of Templar, which lends on Stellar, [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens (quoted in a picture there). LlamaRisk, reviewing a fund for Aave, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it. In Perihelion the cash is locked before the loan opens. [The full list, and where we fall short](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md#what-lenders-asked-for).
+**Lenders have said what stops them,** though not about us. The head of a lending protocol on Stellar [would need](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) "approved liquidators" and an assured way to redeem before lending against gated fund tokens (quoted in a picture there). A risk reviewer, assessing a fund for another lending protocol, [noted](https://governance.aave.com/t/arfc-onboard-hinc-neuberger-securitize-high-income-tokenized-fund-to-aave-horizon/25500) that the firms expected to buy in a liquidation had only indicated how much, not committed it. In Perihelion the cash is locked before the loan opens. [The full list, and where we fall short](https://github.com/Ridwannurudeen/perihelion/blob/main/docs/market.md#what-lenders-asked-for).
 
 **We expect the need to be largest where shares are slow to cash out.** We [checked six real assets](https://perihelion.gudman.xyz/market#assets), including one that does not need us:
 
@@ -52,6 +46,14 @@ A buyer of slow shares must hold them, so it would want a larger discount than i
 **Simplest first integration: WisdomTree's WTGX.** On 592 of its 594 approved accounts with a balance, the account's own key can approve a loan; on the 1,019 holding Franklin Templeton's BENJI, none can ([scan, 22 December 2026](https://github.com/Ridwannurudeen/perihelion/blob/main/scripts/market/holder-scan-2026-12-22.json)). Its issuer must still approve each loan and has not joined. It often sells quickly, so the need there is narrow.
 
 In October 2026 only $4.2 million of $3.56 billion in real-world assets on Stellar, about 0.1%, was lending collateral ([RedStone](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/)). Stellar's foundation names [a tokenized fund share posted as collateral](https://stellar.org/blog/foundation-news/stellar-2026-year-in-review) as a next step.
+
+## Compared with plain Blend
+
+**Plain Blend with the same cash locked can also be repaid in a freeze.** Ours differs in three ways, on Blend's unchanged code:
+
+- **The shares never enter the pool.** Each loan's own contract holds them.
+- **The issuer never has to approve the pool,** only our `cover` contract, each loan's contract and anyone receiving shares.
+- **One loan's take-back leaves other open loans alone.** Bidders who won shares in liquidations do share losses.
 
 ## Limits
 

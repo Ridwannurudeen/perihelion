@@ -469,8 +469,8 @@ export function FreezeBox({ loan }: { loan: Loan }) {
         {text.freeze.title}
       </h3>
       <p>{text.freeze.text}</p>
-      <LoanPress loan={loan} kind="cold" button={{ action: "freeze", label: text.freeze.button }} />
-      <LoanPress loan={loan} kind="link" button={{ action: "takeBack", label: text.freeze.take }} />
+      <LoanPress loan={loan} kind="cold" button={{ action: "takeBack", label: text.freeze.take }} />
+      <LoanPress loan={loan} kind="link" button={{ action: "freeze", label: text.freeze.button }} />
       <p className="app-small">{text.freeze.note}</p>
     </section>
   );
@@ -518,13 +518,13 @@ export function LoanView({ loan, after }: { loan: Loan; after?: ReactNode }) {
           <LoanSteps entries={entriesOf(history ?? null, loan)} />
           {touched && card.end ? (
             <>
-              {loan.shareState === "frozen" ? (
+              {loan.shareState === "frozen" || loan.shareState === "taken-back" ? (
                 <p className="app-small">
                   {closedEarlyByViewer(loan, viewer, history ?? null) ? `${text.end.closedEarly} ` : null}
                   {text.end.recorded.before}
-                  <OutLink href={txUrl(text.end.recorded.frozeTx)}>{text.end.recorded.froze}</OutLink>
+                  <OutLink href={txUrl(text.end.recorded[loan.shareState].orderTx)}>{text.end.recorded[loan.shareState].order}</OutLink>
                   {text.end.recorded.between}
-                  <OutLink href={txUrl(text.end.recorded.closedTx)}>{text.end.recorded.closed}</OutLink>.
+                  <OutLink href={txUrl(text.end.recorded[loan.shareState].closedTx)}>{text.end.recorded.closed}</OutLink>.
                 </p>
               ) : null}
               <p>

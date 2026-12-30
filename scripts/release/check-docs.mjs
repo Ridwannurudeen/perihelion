@@ -1091,6 +1091,12 @@ export async function checkDocs(options = {}) {
             }
           }
         }
+        for (const match of masked.matchAll(/<img\b[^>]*\ssrc="([^"]+)"/g)) {
+          const target = match[1];
+          if (/^(?:https?:|data:|\/\/)/i.test(target)) continue;
+          const pictureFile = path.posix.normalize(path.posix.join(path.posix.dirname(file), target));
+          if (!reader.exists(pictureFile)) fail(file, lineNo, `picture ${target} does not exist`);
+        }
         for (const match of line.matchAll(/\[`(\w+)`\]\(([^)\s#]+)#L(\d+)\)/g)) {
           const [, name, link, number] = match;
           const source = reader.read(path.posix.join(path.posix.dirname(file), link));
