@@ -7,7 +7,7 @@ import { APP_STORAGE_PREFIX } from "./signer";
 import { accountId, appMarket, contractFrom, START } from "./test-support";
 import recorded from "../../test-fixtures/working-closings.testnet.json";
 
-const { cash, pool } = appMarket().contracts;
+const { cash, pool, cover } = appMarket().contracts;
 const loan: ClosingLoan = {
   escrow: contractFrom("escrow"),
   borrower: accountId(5),
@@ -44,12 +44,12 @@ const REPAID = [
 
 describe("how a loan ended", () => {
   it("is repaid when the whole locked cash went back", () => {
-    expect(closingFrom(REPAID, loan, cash, pool)).toEqual({ ending: "repaid", paid: 801n, closerFee: 0n });
+    expect(closingFrom(REPAID, loan, cash, pool, cover)).toEqual({ ending: "repaid", paid: 801n, closerFee: 0n });
   });
 
   it("is repaid when the buyer's cash could only be set aside", () => {
     const held = event(loan.escrow, [xdr.ScVal.scvSymbol("cash_held")], nativeToScVal(1000n, { type: "i128" }));
-    expect(closingFrom([sent(loan.escrow, pool, 801n), held], loan, cash, pool).ending).toBe("repaid");
+    expect(closingFrom([sent(loan.escrow, pool, 801n), held], loan, cash, pool, cover).ending).toBe("repaid");
   });
 
   it("is paid by the locked cash otherwise, less what the pool gave back", () => {
@@ -58,7 +58,39 @@ describe("how a loan ended", () => {
       sent(pool, loan.escrow, 49n),
       sent(loan.escrow, pool, 1000n, contractFrom("another asset")),
     ];
-    expect(closingFrom(events, loan, cash, pool)).toEqual({ ending: "paid-by-cash", paid: 801n, closerFee: 0n });
+    expect(closingFrom(events, loan, cash, pool, cover)).toEqual({ ending: "paid-by-cash", paid: 801n, closerFee: 0n });
+  });
+
+  /** Blend's `repay` event: the asset and who repaid, then the cash and the debt tokens. */
+  const repay = (from: string, amount: bigint) =>
+    event(
+      pool,
+      [xdr.ScVal.scvSymbol("repay"), new ScAddress(cash).toScVal(), new ScAddress(from).toScVal()],
+      xdr.ScVal.scvVec([nativeToScVal(amount, { type: "i128" }), nativeToScVal(amount - 1n, { type: "i128" })]),
+    );
+
+  it("counts what the cover repaid when it filled the loan's live auction", () => {
+    // A frozen pool: the borrower's cash goes to the cover, which fills the auction and repays the
+    // debt; the deposit, with its interest, then comes out of the pool and back to the buyer.
+    const events = [
+      sent(loan.borrower, loan.escrow, 900n),
+      sent(loan.escrow, cover, 900n),
+      sent(cover, pool, 850n),
+      repay(cover, 850n),
+      sent(cover, loan.escrow, 50n),
+      sent(pool, loan.escrow, 1003n),
+      sent(loan.escrow, loan.borrower, 50n),
+      sent(loan.escrow, loan.buyer, 1003n),
+    ];
+    expect(closingFrom(events, loan, cash, pool, cover)).toEqual({ ending: "repaid", paid: 850n, closerFee: 0n });
+    // A closer's closing the same way is paid by the locked cash, with the whole bid counted.
+    const closed = [sent(accountId(9), loan.escrow, 900n), ...events.slice(1, 6), sent(loan.escrow, accountId(9), 50n)];
+    expect(closingFrom(closed, loan, cash, pool, cover)).toEqual({ ending: "paid-by-cash", paid: 850n, closerFee: 0n });
+  });
+
+  it("is repaid when the borrower closes a loan that outside bidders cleared, and the deposit comes back with its interest", () => {
+    const events = [sent(pool, loan.escrow, 1003n), sent(loan.escrow, loan.buyer, 1003n)];
+    expect(closingFrom(events, loan, cash, pool, cover)).toEqual({ ending: "repaid", paid: 0n, closerFee: 0n });
   });
 });
 
@@ -80,7 +112,7 @@ function recordedLoan(name: "a" | "b") {
 describe("the two recorded loans whose locked cash was in the pool", () => {
   it("reads loan A, closed from the deposit after a take-back, as paid by the cash with its whole debt", () => {
     const { loan: a, events } = recordedLoan("a");
-    expect(closingFrom(events, a, recorded.cash, recorded.pool)).toEqual({
+    expect(closingFrom(events, a, recorded.cash, recorded.pool, cover)).toEqual({
       ending: "paid-by-cash",
       paid: 80_000_003_179n,
       closerFee: 80_000_003n,
@@ -89,7 +121,7 @@ describe("the two recorded loans whose locked cash was in the pool", () => {
 
   it("reads loan B, repaid by the borrower with its interest, as repaid", () => {
     const { loan: b, events } = recordedLoan("b");
-    expect(closingFrom(events, b, recorded.cash, recorded.pool)).toEqual({
+    expect(closingFrom(events, b, recorded.cash, recorded.pool, cover)).toEqual({
       ending: "repaid",
       paid: 80_000_092_033n,
       closerFee: 0n,
@@ -117,6 +149,7 @@ function setup(storage = memoryStorage()) {
       scope: "testnet.desk",
       cashId: cash,
       poolId: pool,
+      coverId: cover,
       deployedLedger: 10,
     });
   return { server, make };
@@ -156,6 +189,20 @@ describe("finding the closing transactions", () => {
     const closings = setup(storage).make();
     expect(closings.get(loan.escrow)).toBeNull();
     expect(closings.get(other)).toEqual({ ending: "repaid", paid: 801n, closerFee: 0n });
+  });
+
+  it("reads again a closing that an earlier reader saved as paying nothing, before it knew closers' fees", () => {
+    const storage = memoryStorage();
+    const decayed = contractFrom("decayed escrow");
+    const saved = [
+      [loan.escrow, "paid-by-cash", "0"],
+      [decayed, "paid-by-cash", "0", "0"],
+    ];
+    storage.setItem(`${APP_STORAGE_PREFIX}testnet.desk.closings`, JSON.stringify(saved));
+    const closings = setup(storage).make();
+    expect(closings.get(loan.escrow)).toBeNull();
+    // Read by this reader: a closing that really repaid nothing stays known.
+    expect(closings.get(decayed)).toEqual({ ending: "paid-by-cash", paid: 0n, closerFee: 0n });
   });
 
   it("knows nothing when the transaction is gone", async () => {

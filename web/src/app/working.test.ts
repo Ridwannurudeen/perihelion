@@ -1,4 +1,4 @@
-import { xdr } from "@stellar/stellar-sdk";
+import { StrKey, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -49,6 +49,7 @@ function recordedLoan(name: "a" | "b", shareState: Loan["shareState"]): Loan {
     { escrow: found.escrow, borrower: found.borrower, buyer: found.buyer, reserve, notBefore: 0 },
     recorded.cash,
     recorded.pool,
+    NO_COVER,
   );
   return {
     escrow: found.escrow,
@@ -73,6 +74,9 @@ function recordedLoan(name: "a" | "b", shareState: Loan["shareState"]): Loan {
     backerShares: 0n,
   };
 }
+
+/** The recorded closings needed no fill by the cover. */
+const NO_COVER = StrKey.encodeContract(new Uint8Array(32));
 
 const viewer = { me: BACKER, program: "CPROGRAM", now: 1_798_560_000, working: true };
 

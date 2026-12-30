@@ -63,20 +63,23 @@ function repaidAmount(data: xdr.ScVal): bigint {
 }
 
 /**
- * What the pool received is Blend's own `repay` event for the escrow. An
- * escrow whose cash is deposited in the pool nets the deposit against the debt,
- * so the cash moving between the escrow and the pool is the difference, not the
- * debt; without a `repay` event that difference is all there is to read.
+ * What the pool received is Blend's own `repay` events for the escrow, and for
+ * the cover when the escrow had it fill a live auction in the same transaction.
+ * An escrow whose cash is deposited in the pool nets the deposit against the
+ * debt, so the cash moving between the escrow and the pool is the difference,
+ * not the debt; without a `repay` event that difference is all there is to read.
  *
  * The loan was repaid when the borrower's own cash paid the debt, or when the
- * escrow handed the whole locked cash back in the same transaction. `settle`
- * by a closer never does either: the locked cash pays.
+ * escrow handed at least the whole locked cash back in the same transaction (a
+ * deposit comes back with its interest). `settle` by a closer never does
+ * either: the locked cash pays.
  */
 export function closingFrom(
   events: readonly xdr.ContractEvent[],
   loan: ClosingLoan,
   cashId: Address,
   poolId: Address,
+  coverId: Address,
 ): Closing {
   let moved = 0n;
   let repaid: bigint | null = null;
@@ -94,7 +97,8 @@ export function closingFrom(
     const name = topicText(topics[0]);
     if (contract === loan.escrow && name === "cash_held") returned = true;
     if (contract === loan.escrow && name === "closer_paid") closerFee += transferAmount(body.data());
-    if (contract === poolId && name === "repay" && topicText(topics[1]) === cashId && topicText(topics[2]) === loan.escrow) {
+    const repayer = topicText(topics[2]);
+    if (contract === poolId && name === "repay" && topicText(topics[1]) === cashId && (repayer === loan.escrow || repayer === coverId)) {
       repaid = (repaid ?? 0n) + repaidAmount(body.data());
     }
     if (contract !== cashId || name !== "transfer") continue;
@@ -105,7 +109,7 @@ export function closingFrom(
     if (from === poolId && to === loan.escrow) moved -= amount;
     if (from === loan.borrower && to === loan.escrow) fromBorrower += amount;
     if (from === loan.escrow && to === loan.borrower) fromBorrower -= amount;
-    if (from === loan.escrow && to === loan.buyer && amount === loan.reserve) returned = true;
+    if (from === loan.escrow && to === loan.buyer && amount >= loan.reserve) returned = true;
   }
   const paid = repaid ?? (moved > 0n ? moved : 0n);
   const byBorrower = paid > 0n && fromBorrower >= paid;
@@ -118,6 +122,7 @@ export class Closings {
   private readonly key: string;
   private readonly cashId: Address;
   private readonly poolId: Address;
+  private readonly coverId: Address;
   private readonly deployedLedger: number;
   private readonly known = new Map<Address, Closing>();
   /** Closing transactions seen in the events, by escrow. */
@@ -131,6 +136,7 @@ export class Closings {
     scope: string;
     cashId: Address;
     poolId: Address;
+    coverId: Address;
     deployedLedger: number;
   }) {
     this.server = options.server;
@@ -138,6 +144,7 @@ export class Closings {
     this.key = `${APP_STORAGE_PREFIX}${options.scope}.closings`;
     this.cashId = options.cashId;
     this.poolId = options.poolId;
+    this.coverId = options.coverId;
     this.deployedLedger = options.deployedLedger;
     this.restore();
   }
@@ -157,7 +164,7 @@ export class Closings {
         const tx = await this.server.getTransaction(this.hashes.get(loan.escrow)!);
         if (tx.status !== Api.GetTransactionStatus.SUCCESS) return;
         const events = tx.events.contractEventsXdr.flat();
-        this.known.set(loan.escrow, closingFrom(events, loan, this.cashId, this.poolId));
+        this.known.set(loan.escrow, closingFrom(events, loan, this.cashId, this.poolId, this.coverId));
       }),
     );
     this.save();
@@ -211,8 +218,9 @@ export class Closings {
         string?,
       ][];
       for (const [escrow, ending, paid, closerFee] of saved) {
-        // An earlier reader counted a netted closing as negative: it is read again.
-        if (BigInt(paid) < 0n) continue;
+        // An earlier reader counted a netted closing as negative, or as nothing
+        // when no cash moved, and saved no closer's fee: such a closing is read again.
+        if (BigInt(paid) < 0n || (paid === "0" && closerFee === undefined)) continue;
         this.known.set(escrow, { ending, paid: BigInt(paid), closerFee: BigInt(closerFee ?? "0") });
       }
     } catch {

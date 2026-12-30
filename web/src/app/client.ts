@@ -87,6 +87,7 @@ export function createAppChain(market: AppMarket, deps: AppChainDeps = {}): AppC
       scope,
       cashId: contracts.cash,
       poolId: contracts.pool,
+      coverId: contracts.cover,
       deployedLedger: market.deployedLedger,
     }),
     sleep,
