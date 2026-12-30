@@ -104,10 +104,10 @@ const issuerAccounts = [
     issuer: "Matrixdock",
     asset: "XAUm",
     approval: "No",
-    revoke: "No",
-    clawback: "No",
-    account: [{ code: "XAUm", id: "GC2JDS2F...OZ272IXAUM" }],
-    read: "19 Dec 2026",
+    revoke: "Blocklist",
+    clawback: "Forced transfer",
+    account: [{ code: "XAUm token contract", id: "CC2RBGYN...WPVAGO" }],
+    read: "30 Dec 2026",
   },
 ];
 
@@ -118,7 +118,7 @@ export default function Market({
   sandbox?: boolean;
   app?: boolean;
 }) {
-  const scanUrl = scanFileUrl("holder-scan-2026-12-22.json");
+  const scanUrl = scanFileUrl("holder-scan-2026-12-24.json");
   const scriptUrl = scanFileUrl("holder_scan.py");
   const replayUrl = repoFileUrl("docs/replay.md");
   const forkUrl = repoFileUrl("docs/asset-no-approval.md");
@@ -241,10 +241,10 @@ export default function Market({
       <section id="holders">
         <h2>Who could borrow first?</h2>
         <p>
-          On 22 December 2026 we scanned the holders of two tokenized funds on
-          Stellar. On 592 of the 594 approved accounts that hold
+          On 24 December 2026 we scanned the holders of two tokenized funds on
+          Stellar. On 595 of the 597 approved accounts that hold
           WisdomTree&apos;s WTGX, the account&apos;s own key can approve a loan
-          by itself. On the 1,019 that hold Franklin Templeton&apos;s BENJI,
+          by itself. On the 1,021 that hold Franklin Templeton&apos;s BENJI,
           none can: shared outside keys have to sign. In both cases the issuer
           must still approve each loan&apos;s escrow.
         </p>
@@ -344,24 +344,24 @@ export default function Market({
           <tbody>
             <tr>
               <th scope="row">Distributed asset value on Stellar</th>
-              <td>About $4.9 billion</td>
-              <td>21 Dec 2026</td>
+              <td>About $5.07 billion</td>
+              <td>24 Dec 2026</td>
               <td>
                 <a href="https://app.rwa.xyz/networks/stellar">RWA.xyz</a>
               </td>
             </tr>
             <tr>
               <th scope="row">Total value locked in Blend v2</th>
-              <td>About $90.0M</td>
-              <td>21 Dec 2026</td>
+              <td>About $90.9M</td>
+              <td>24 Dec 2026</td>
               <td>
                 <a href={blend}>DefiLlama</a>
               </td>
             </tr>
             <tr>
               <th scope="row">Borrowed on Blend v2</th>
-              <td>About $12.0M</td>
-              <td>21 Dec 2026</td>
+              <td>About $12.6M</td>
+              <td>24 Dec 2026</td>
               <td>
                 <a href={blend}>DefiLlama</a>
               </td>
@@ -392,9 +392,13 @@ export default function Market({
           shares back. These are{" "}
           <a href="https://developers.stellar.org/docs/tokens/control-asset-access">
             separate issuer controls
-          </a>
-          . WisdomTree and Franklin Templeton were read on 22 December 2026;
-          the other five on 19 December 2026.
+          </a>{" "}
+          on a Stellar asset. Matrixdock&apos;s XAUm on Stellar is a token
+          contract instead, so it has none of them, but its functions include{" "}
+          <code>add_to_blocked_list</code> and <code>forced_transfer</code>. We
+          read their names, not their code. WisdomTree and Franklin Templeton
+          were read on 22 December 2026, Matrixdock on 30 December 2026 and the
+          other four on 19 December 2026.
         </p>
         <div className="trace-scroll">
           <table>
