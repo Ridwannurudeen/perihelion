@@ -83,7 +83,7 @@ export const FORGET_YES = "Yes, leave it";
 export const FORGET_NO = "Keep it";
 export const DISCONNECT = "Disconnect the wallet";
 
-export const EXAMPLE_CAPTION = "An example: a loan of 800.00 after the fund freezes its shares";
+export const EXAMPLE_CAPTION = "An example: a loan of 800.00 after the fund takes its shares back";
 /** What is going on right now, or nothing when it is quiet. */
 export const rightNow = (open: number, asks: number) => {
   const parts = [

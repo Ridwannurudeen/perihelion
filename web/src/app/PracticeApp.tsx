@@ -185,7 +185,7 @@ function AccountBar() {
 
 const UNIT = 10_000_000n;
 
-/** The loan the form starts with, after a freeze. */
+/** The loan the form starts with, after the fund takes the shares back. */
 const EXAMPLE: Loan = {
   escrow: "",
   quote: null,
@@ -199,7 +199,7 @@ const EXAMPLE: Loan = {
   drawBy: 0,
   state: "open",
   ending: null,
-  shareState: "frozen",
+  shareState: "taken-back",
   debt: 800n * UNIT,
   paid: null,
   closerFee: 0n,
