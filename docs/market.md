@@ -90,7 +90,7 @@ The public Horizon holder scan run on 22 December 2026 ([scripts/market/holder_s
 | Posted as lending collateral | $4.2 million, about 0.1% (0.118% if divided) | 16 Oct 2026 | V | [RedStone research](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) |
 | Classic Stellar assets the issuer can take back | 97.8% of $1.16 billion | 16 Oct 2026 | V | [RedStone research](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) |
 | RWA value with no on-chain trading market | 83% | 16 Oct 2026 | V | [RedStone research](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) |
-| DefiLlama Blend Pools V2 (all versions) | about $106.1 million TVL; $12.6 million borrowed | 24 Dec 2026 | P | [DefiLlama](https://api.llama.fi/protocol/blend-pools-v2) |
+| DefiLlama Blend Pools V2 (all versions) | about $90.9 million TVL; $12.6 million borrowed | 24 Dec 2026, DefiLlama's daily record at 00:00 UTC, read 30 Dec | P | [DefiLlama](https://api.llama.fi/protocol/blend-pools-v2) |
 | Blend v2.1 main pool ("Fixed v2.1") | 13.7 million USDC supplied; 11.8 million USDC borrowed | 21 Dec 2026, ledger 66119302 | P | Pool `CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO`; [Blend deployments](https://docs.blend.capital/mainnet-deployments) |
 | Blend pools that accept real-world assets | just above $2 million | Aug 2026 | V | [crypto.news](https://crypto.news/stellars-3b-rwa-market-faces-a-2m-defi-gap/) |
 | CETES in Blend | about $10,000 in two pools | Oct 2026 | V | [RedStone research](https://www.redstone.finance/research/next-phase-rwa-stellar-2026/) |
@@ -153,7 +153,7 @@ The issuer keeps its token-level approval, freeze and clawback controls over sha
 - Blend mainnet deployments: https://docs.blend.capital/mainnet-deployments
 - Blend v2 contracts: https://github.com/blend-capital/blend-contracts-v2; `pool/src/pool/config.rs` (setup reserve rule); [discussion #55](https://github.com/blend-capital/blend-contracts-v2/discussions/55); [discussion #64](https://github.com/blend-capital/blend-contracts-v2/discussions/64)
 - August 2026 incident: https://pro.edgex.exchange/en-US/news/article/stellar-tvl-falls-after-blend-exploit; old backstop: https://defillama.com/protocol/blend-backstop-v2
-- DefiLlama, 21 Dec 2026: Blend Pools V2 https://api.llama.fi/protocol/blend-pools-v2; other lending protocols https://defillama.com/protocol/blnt-v3, https://defillama.com/protocol/templar-precept, https://api.llama.fi/protocol/templar-lending and https://api.llama.fi/protocol/aave-horizon-rwa
+- DefiLlama, 21 Dec 2026 (Blend Pools V2 also 24 Dec, from its daily history): Blend Pools V2 https://api.llama.fi/protocol/blend-pools-v2; other lending protocols https://defillama.com/protocol/blnt-v3, https://defillama.com/protocol/templar-precept, https://api.llama.fi/protocol/templar-lending and https://api.llama.fi/protocol/aave-horizon-rwa
 - A Blend fork: https://github.com/BLNT-Protocol/blnt-contracts-v3; https://github.com/BLNT-Protocol/blnt-contracts-v3/blob/main/docs/V2_V3_SECURITY_COMPARISON.md; https://github.com/BLNT-Protocol/blnt-contracts-v3/blob/main/docs/WHITEPAPER.md
 - Another Blend fork: https://github.com/Templar-Protocol/precept; https://github.com/Templar-Protocol/precept/blob/main/docs/official-markets.md; its audit is in the repo `audits/`
 - Stellar town hall summary: https://lumenloop.com/media/stellar-global-town-hall-6-26-2026

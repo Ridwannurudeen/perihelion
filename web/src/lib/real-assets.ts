@@ -96,8 +96,8 @@ export const REAL_ASSETS: readonly RealAsset[] = [
       { label: "RedStone's redemption table", url: REDSTONE },
     ],
     controls: ALL_CONTROLS,
-    holders: "594 approved accounts held it on 22 December 2026, and 592 could sign for themselves.",
-    files: ["holder-scan-2026-12-22.json", "exit-check-2026-12-27.json"],
+    holders: "597 approved accounts held it on 24 December 2026, and 595 could sign for themselves.",
+    files: ["holder-scan-2026-12-24.json", "exit-check-2026-12-27.json"],
     blockers: ["The issuer has to approve our contracts."],
   },
   {
@@ -109,8 +109,8 @@ export const REAL_ASSETS: readonly RealAsset[] = [
     cashOut: `The fund redeems daily. ${NO_ROUTE}`,
     sources: [{ label: "RedStone's redemption table", url: REDSTONE }],
     controls: ALL_CONTROLS,
-    holders: "1,019 approved accounts held it on 22 December 2026, and none could sign alone. Shared outside keys have to sign.",
-    files: ["holder-scan-2026-12-22.json", "exit-check-2026-12-27.json"],
+    holders: "1,021 approved accounts held it on 24 December 2026, and none could sign alone. Shared outside keys have to sign.",
+    files: ["holder-scan-2026-12-24.json", "exit-check-2026-12-27.json"],
     blockers: ["Whoever runs the outside keys has to agree.", "The issuer has to approve our contracts."],
   },
   {
