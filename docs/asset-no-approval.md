@@ -2,7 +2,7 @@
 
 **Status, 29 December 2026.** Read-only checks against Stellar mainnet and a local test on a snapshot of mainnet state. No mainnet transaction was signed or sent. No issuer has approved, joined or endorsed Perihelion, and nobody has asked Ondo anything. This is a compatibility result, not a partnership.
 
-The short version: USDY on Stellar is a classic Stellar asset whose issuer does not require approval (`auth_required` is off). Perihelion's unchanged contracts open, repay, freeze and take back a covered loan against the real USDY contract on a copy of mainnet state without any issuer action, because the Stellar Asset Contract treats a new contract as authorized when approval is not required. The fee quote contract, `reserve-quote`, is blocked: it insists on the market's issuer controller approving the cover, and that controller is not USDY's administrator. The exact failure and the smallest fix are in section 4.
+The short version: USDY on Stellar is a classic Stellar asset whose issuer does not require approval (`auth_required` is off). Perihelion's unchanged contracts open and repay a covered loan against the real USDY contract on a copy of mainnet state without any issuer action, because the Stellar Asset Contract treats a new contract as authorized when approval is not required; freezing the shares and taking them back are issuer actions, simulated on the fork through the real USDY admin contract (section 3). The fee quote contract, `reserve-quote`, is blocked: it insists on the market's issuer controller approving the cover, and that controller is not USDY's administrator. The exact failure and the smallest fix are in section 4.
 
 ## 1. What the chain says
 
@@ -54,7 +54,7 @@ Caveat: as in any Soroban unit test, account signatures are mocked (`mock_all_au
 
 ## 4. The `reserve-quote` blocker, the exact failure, and the smallest fix (not applied)
 
-The four core contracts need no issuer action for USDY. The paid quote contract does. Its `draw` does this at `contracts/reserve-quote/src/lib.rs:435`:
+The four core contracts need no issuer action to open and repay a loan for USDY. The paid quote contract does. Its `draw` does this at `contracts/reserve-quote/src/lib.rs:435`:
 
 ```rust
 IssuerClient::new(&e, &quote.controller).authorize_escrow(&quote.cover, &actual);
