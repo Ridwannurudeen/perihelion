@@ -95,10 +95,14 @@ const TARGETS: Record<Target, { codes: Codes; names: Partial<Record<number, { me
   pool: { codes: POOL, names: PoolError },
 };
 
+/** The working escrow's own numbers, which no desk, token or pool uses. */
+const WORKING_ONLY: ReadonlySet<number> = new Set([22, 23, 24]);
+
 /**
  * Error numbers repeat between contracts, so the contract that refused decides.
  * Some nodes send the number alone. Then one the called contract does not have
- * came from a contract it called: a token or the pool.
+ * came from a contract it called: a token or the pool, or on a market whose
+ * locked cash works in the pool, the loan's escrow the desk called.
  */
 export function explainRefusal(
   refusal: Refusal,
@@ -110,6 +114,13 @@ export function explainRefusal(
   if (code === null) return say("refused", message.split("\n")[0]!.slice(0, 200));
   const { desk, pool, cash, share } = market.contracts;
   const token = contract === cash || contract === share;
+  // The desk opens and repays a loan through its escrow, a contract the market does not list.
+  const behindDesk =
+    market.working &&
+    target === "desk" &&
+    WORKING_ONLY.has(code) &&
+    (contract === null || !Object.values(market.contracts).includes(contract));
+  if (behindDesk) return ESCROW[code]!;
   const from: Target | null =
     contract === null || contract === targetId
       ? target
