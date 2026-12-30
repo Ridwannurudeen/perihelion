@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Landing from "./Landing";
 import fixture from "./lib/fixtures/loan-evidence-local.json";
+import { REPLAY_RECORD } from "./lib/replay-record";
 import type { RunLoans } from "./lib/run-loans";
 
 const localFixture = fixture as Record<string, unknown>;
@@ -130,6 +131,7 @@ describe("landing links", () => {
       'class="intro-detail"',
       'id="proof"',
       "<h2>The issuer took the shares back or froze them. Each loan still closed.</h2>",
+      'id="mainnet"',
       'id="buyer"',
       'id="borrower"',
       'id="plain-blend"',
@@ -322,10 +324,83 @@ describe("landing links", () => {
       const text = renderToStaticMarkup(createElement(Landing, { evidence: null, loanEvidence }))
         .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
       const amounts = [...text.matchAll(/(\d[\d,.]*) (?:USDC|shares|loans?)\b/g)].map((match) => match[1]);
+      const replayed = [
+        REPLAY_RECORD.plainBlendLenderLossUsdc,
+        REPLAY_RECORD.ourPooledLenderLossUsdc,
+        REPLAY_RECORD.ourReserveBuyerLossUsdc,
+      ];
       expect(new Set(amounts)).toEqual(
-        new Set(loanEvidence === testnetFixture ? ["860", "850", "1,000", "0.71", "0.01"] : ["860", "850", "1,000", "0.71"]),
+        new Set(
+          loanEvidence === testnetFixture
+            ? ["860", "850", "1,000", "0.71", "0.01", ...replayed]
+            : ["860", "850", "1,000", "0.71", ...replayed],
+        ),
       );
     }
+  });
+
+  describe("the mainnet replay and the USDY fork on the home page", () => {
+    const html = renderToStaticMarkup(createElement(Landing, { evidence: null })).replace(
+      /<!-- -->/g,
+      "",
+    );
+    const text = html
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&#x27;/g, "'")
+      .replace(/\s+/g, " ");
+
+    it("sits below the testnet proof and before the buyer section", () => {
+      expect(html).toContain('id="mainnet"');
+      expect(html.indexOf('id="proof"')).toBeGreaterThan(-1);
+      expect(html.indexOf('id="proof"')).toBeLessThan(html.indexOf('id="mainnet"'));
+      expect(html.indexOf('id="mainnet"')).toBeLessThan(html.indexOf('id="buyer"'));
+      expect(html).toContain("<h2>Real mainnet take-backs, replayed. Real USDY, tested.</h2>");
+    });
+
+    it("states every replayed figure from the recorded source and what it assumes", () => {
+      expect(text).toContain(
+        `Between ${REPLAY_RECORD.from} and ${REPLAY_RECORD.to} there were ${REPLAY_RECORD.events} take-backs on Stellar mainnet: ${REPLAY_RECORD.wtgx} on WisdomTree's WTGX and ${REPLAY_RECORD.spx} on a tokenized SPX bond.`,
+      );
+      expect(text).toContain(
+        "They look like ordinary redemptions (WTGX) or a transfer or correction (SPX), not seizures, and none of those shares was pledged in a pool, so nobody actually lost anything.",
+      );
+      expect(text).toContain(
+        `We assumed each set backed a ${REPLAY_RECORD.termDays}-day loan opened at the same moment and taken back at once, at our fixed ${REPLAY_RECORD.sharePriceUsd} USD per share (not a market price), ${REPLAY_RECORD.loanToValuePercent}% borrowed as USDC, with a buyer's reserve of ${REPLAY_RECORD.reservePercent}% of that value in USDC, and the borrower never repays.`,
+      );
+      expect(text).toContain(
+        `${REPLAY_RECORD.plainBlendLenderLossUsdc} USDC lost by a plain Blend lender across the ${REPLAY_RECORD.events} assumed loans; its full withdrawal fails on every one`,
+      );
+      expect(text).toContain(
+        `${REPLAY_RECORD.ourPooledLenderLossUsdc} USDC lost by our pooled lender; the buyer's reserve repays it in full`,
+      );
+      expect(text).toContain(
+        `${REPLAY_RECORD.ourReserveBuyerLossUsdc} USDC lost by our reserve buyer instead, with no shares back`,
+      );
+      expect(text).toContain(
+        "Total dollars lost are about the same; who carries the loss is what changes.",
+      );
+      expect(text).toContain("Plain Blend's figure assumes no backstop bailout and one USDC lender.");
+      expect(text).toContain(
+        "This is a replay on a model, not a live loan, and no real money was lent, saved or lost.",
+      );
+    });
+
+    it("says what the USDY fork is and is not, including the quote blocker", () => {
+      expect(text).toContain(
+        "On a local copy of mainnet state, our unchanged contracts opened and repaid a loan against the real USDY contract with no issuer action, because USDY does not require approval.",
+      );
+      expect(text).toContain(
+        "Freezing the shares and taking them back were simulated through USDY's real admin contract.",
+      );
+      expect(text).toContain(
+        "Nothing was sent to mainnet, no real money was used, and no issuer has approved, joined or endorsed Perihelion.",
+      );
+      expect(text).toContain("It is a compatibility result, not a partnership.");
+      expect(text).toContain(
+        "The fee quote contract is still blocked until a small fix: it asks the issuer's controller to approve the cover, and USDY's administrator is another contract.",
+      );
+      expect(html).toContain('href="/market">The market and the full notes</a>');
+    });
   });
 
   it("puts the two stopped-feed rows and the cost on the home page and links the rest", () => {

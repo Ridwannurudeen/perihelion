@@ -24,6 +24,7 @@ import { PriceHome } from "./components/PricePanel";
 import { priceHomeReady } from "./lib/price-copy";
 import { embeddedPricePanel } from "./lib/price-panel";
 import { embeddedRunLoans, type RunLoans } from "./lib/run-loans";
+import { REPLAY_RECORD } from "./lib/replay-record";
 
 function Orbit() {
   const stage = useRef<HTMLDivElement>(null);
@@ -381,6 +382,67 @@ export default function Landing({
         publicLoanCount={publicLoans}
         marketFile={marketFile}
       />
+
+      <section className="chapter compact" id="mainnet">
+        <h2>Real mainnet take-backs, replayed. Real USDY, tested.</h2>
+        <div>
+          <p>
+            <strong>Replayed from mainnet.</strong> Between {REPLAY_RECORD.from} and{" "}
+            {REPLAY_RECORD.to} there were {REPLAY_RECORD.events} take-backs on
+            Stellar mainnet: {REPLAY_RECORD.wtgx} on WisdomTree&apos;s WTGX and{" "}
+            {REPLAY_RECORD.spx} on a tokenized SPX bond. They look like ordinary
+            redemptions (WTGX) or a transfer or correction (SPX), not seizures,
+            and none of those shares was pledged in a pool, so nobody actually
+            lost anything. We assumed each set backed a {REPLAY_RECORD.termDays}-day
+            loan opened at the same moment and taken back at once, at our
+            fixed {REPLAY_RECORD.sharePriceUsd} USD per share (not a market
+            price), {REPLAY_RECORD.loanToValuePercent}% borrowed as USDC, with
+            a buyer&apos;s reserve of {REPLAY_RECORD.reservePercent}% of that
+            value in USDC, and the borrower never repays.
+          </p>
+          <dl className="deal">
+            <div>
+              <dt>{REPLAY_RECORD.plainBlendLenderLossUsdc} USDC</dt>
+              <dd>
+                lost by a plain Blend lender across the {REPLAY_RECORD.events}{" "}
+                assumed loans; its full withdrawal fails on every one
+              </dd>
+            </div>
+            <div>
+              <dt>{REPLAY_RECORD.ourPooledLenderLossUsdc} USDC</dt>
+              <dd>
+                lost by our pooled lender; the buyer&apos;s reserve repays it in
+                full
+              </dd>
+            </div>
+            <div>
+              <dt>{REPLAY_RECORD.ourReserveBuyerLossUsdc} USDC</dt>
+              <dd>
+                lost by our reserve buyer instead, with no shares back
+              </dd>
+            </div>
+          </dl>
+          <p>
+            Total dollars lost are about the same; who carries the loss is what
+            changes. Plain Blend&apos;s figure assumes no backstop bailout and
+            one USDC lender. This is a replay on a model, not a live loan, and
+            no real money was lent, saved or lost.
+          </p>
+          <p>
+            <strong>Tested against real USDY.</strong> On a local copy of
+            mainnet state, our unchanged contracts opened and repaid a loan
+            against the real USDY contract with no issuer action, because USDY
+            does not require approval. Freezing the shares and taking them back
+            were simulated through USDY&apos;s real admin contract. Nothing was
+            sent to mainnet, no real money was used, and no issuer has approved,
+            joined or endorsed Perihelion. It is a compatibility result, not a
+            partnership. The fee quote contract is still blocked until a small
+            fix: it asks the issuer&apos;s controller to approve the cover, and
+            USDY&apos;s administrator is another contract.{" "}
+            <a href="/market">The market and the full notes</a>
+          </p>
+        </div>
+      </section>
 
       <section className="chapter compact" id="buyer">
         <h2>Why would a buyer lock cash?</h2>
