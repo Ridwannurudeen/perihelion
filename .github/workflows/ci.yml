@@ -87,6 +87,7 @@ jobs:
       - run: bash scripts/test-read-retry.sh
       - run: bash scripts/test-run-guards.sh
       - run: node --test scripts/open/*.test.mjs
+      - run: node --test scripts/history/*.test.mjs
       - run: bash scripts/open/test-earn-loans.sh
       - run: bash keeper/test/keeper-run.test.sh
 
