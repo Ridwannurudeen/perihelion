@@ -23,7 +23,7 @@ Before a loan against tokenized fund shares opens, a buyer who wants the shares 
 
 **Optional test market: locked cash that earns in the pool.** In a separate practice market at [the working-cash page](https://perihelion.gudman.xyz/app?market=working), the buyer's locked cash is deposited in the same Blend pool and earns interest while the loan is open; it is an optional test market, not the main product or one of the released contracts ([docs/working-cash.md](docs/working-cash.md)). On 30 December 2026, on testnet, our test issuer [took back a loan's shares](https://stellar.expert/explorer/testnet/tx/4596ed61cf6256b35b247c2b057374f1c2bb04865ca4106bfd07a0c16ee664ad) and 45 seconds later a separate test account [closed the loan](https://stellar.expert/explorer/testnet/tx/c6568f0128e8945e86a39874cd66a08ca9d505fcdfc0e4bda351c10b0b181500) from the deposit with no money of its own. A loss in the pool reaches the buyer's deposit like any lender's, so the deposit can fall below the debt and leave that loan's lenders short. On testnet the interest was almost zero.
 
-[Watch the film, 3 minutes](https://youtu.be/N64U09xBCAU) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Compared with plain Blend](#compared-with-plain-blend) · [Limits](#limits)
+[Watch the film, 3 minutes](https://youtu.be/W3egVZSrO8o) · [Site](https://perihelion.gudman.xyz) · [Run the checks](#how-to-run) · [Compared with plain Blend](#compared-with-plain-blend) · [Limits](#limits)
 
 ## What you can do in the app
 

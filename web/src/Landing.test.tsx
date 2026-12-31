@@ -173,7 +173,7 @@ describe("landing links", () => {
     const actions = actionsOf(html);
     expect((actions.match(/<a /g) ?? []).length).toBe(3);
     expect(actions).toContain(
-      '<a class="film-link" href="https://youtu.be/N64U09xBCAU">Watch the film, 3 minutes</a>',
+      '<a class="film-link" href="https://youtu.be/W3egVZSrO8o">Watch the film, 3 minutes</a>',
     );
     expect(actions).toContain(
       '<a class="launch" href="/security#measured">See the frozen loan test</a>',
