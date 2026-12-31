@@ -114,6 +114,8 @@ export const RECORD_REFUSAL_BUTTON = "Record the refusal on chain";
 export const TRY_DIRECT_BUTTON = "Try to close the direct loan";
 export const RESULT_CLOSED = "Closed";
 export const RIGHT_CLOSED_LINE = "The pool got 800.00 back.";
+export const CLOSE_TX_GONE =
+  "This loan closed more than a week ago. Testnet keeps about a week of events, so the transaction that closed it cannot be linked here. The loan itself is read from the chain now.";
 export const LEFT_ALREADY_CLOSED =
   "The direct loan was closed before the freeze, so there is nothing here to refuse.";
 export const LEFT_ALREADY_CLOSED_TAG = "Closed before the freeze";

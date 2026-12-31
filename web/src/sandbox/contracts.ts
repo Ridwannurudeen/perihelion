@@ -55,6 +55,7 @@ import {
   readFreezeEvidence,
   readSandboxState,
   repaidFromCash,
+  type CloseTxInfo,
   type CoveredLoanView,
   type DirectLoanView,
   type FreezeEvidence,
@@ -505,13 +506,8 @@ export function makeSandboxReader(deps: ReaderDeps): SandboxReader {
       const result = await readResult(cover.is_escrow({ escrow }));
       return result === true;
     },
-    findCloseTx: async (escrowId, sinceLedger) => {
-      const events = await readVisitorHistoryForContract(
-        server,
-        escrowId,
-        sinceLedger,
-        "loan_settled",
-      );
+    findCloseTx: async (escrowId, latestSequence) => {
+      const events = await keptEventsOf(server, escrowId, latestSequence, "loan_settled");
       const last = events[events.length - 1];
       if (!last) return null;
       const tx = await server.getTransaction(last.txHash);
@@ -556,46 +552,33 @@ export function makeSandboxReader(deps: ReaderDeps): SandboxReader {
   };
 }
 
-async function readVisitorHistoryForContract(
+/** Ledgers to stay inside the oldest one the network keeps: its window moves while we read. */
+const KEPT_EDGE_BUFFER = 20;
+
+/**
+ * Every `wanted` event of one contract in the week of events the network
+ * keeps, up to `latestSequence`. Throws when a read fails, so that "none
+ * found" means the whole kept window was read.
+ */
+async function keptEventsOf(
   server: Server,
   contractId: string,
-  sinceLedger: number,
-  eventNameWanted: string,
+  latestSequence: number,
+  wanted: string,
 ): Promise<Array<{ event: Api.EventResponse; txHash: string }>> {
-  try {
-    const first = await server.getEvents({
-      startLedger: Math.max(1, sinceLedger - 5000),
-      filters: [{ type: "contract", contractIds: [contractId] }],
-      limit: 100,
-    });
-    const events: Api.EventResponse[] = [...first.events];
-    let cursor = first.cursor;
-    let pages = 0;
-    while (first.events.length === 100 && cursor !== "" && pages < 50) {
-      const next = await server.getEvents({
-        cursor,
-        filters: [{ type: "contract", contractIds: [contractId] }],
-        limit: 100,
-      });
-      if (next.events.length === 0) break;
-      events.push(...next.events);
-      if (next.cursor === cursor) break;
-      cursor = next.cursor;
-      pages += 1;
-      if (next.events.length < 100) break;
-    }
-    return events
-      .filter(
-        (event) =>
-          event.type === "contract" &&
-          eventName(event as { topic: xdr.ScVal[] }) === eventNameWanted,
-      )
-      .map((event) => ({ event, txHash: event.txHash }));
-  } catch {
-    return [];
-  }
+  const health = await server.getHealth();
+  const oldest = Math.max(1, health.oldestLedger);
+  const startLedger = oldest <= 1 ? 1 : Math.min(oldest + KEPT_EDGE_BUFFER, Math.max(oldest, health.latestLedger));
+  const { events } = await readEventPages(
+    server,
+    [{ type: "contract", contractIds: [contractId] }],
+    { startLedger },
+    latestSequence,
+  );
+  return events
+    .filter((event) => event.type === "contract" && eventName(event as { topic: xdr.ScVal[] }) === wanted)
+    .map((event) => ({ event, txHash: event.txHash }));
 }
-
 export function makeBoardReader(
   server: Server,
   horizonUrl: string,
@@ -691,15 +674,20 @@ export async function loadEscrowFor(
   }
 }
 
+/**
+ * The transaction that closed a settled loan; "gone" when the whole week of
+ * events the network keeps has no close for it, so the loan closed before
+ * that; null when the read failed.
+ */
 export async function findCloseTxFor(
   runtime: SandboxRuntime,
   escrowId: string,
-): Promise<{ hash: string; source: string | null } | null> {
+): Promise<CloseTxInfo | "gone" | null> {
   const resolved = resolveRuntime(runtime);
   if (!resolved.reader.findCloseTx) return null;
   try {
     const ledger = await resolved.reader.latestLedger();
-    return await resolved.reader.findCloseTx(escrowId, ledger.sequence);
+    return (await resolved.reader.findCloseTx(escrowId, ledger.sequence)) ?? "gone";
   } catch {
     return null;
   }

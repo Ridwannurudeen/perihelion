@@ -96,6 +96,7 @@ import {
   TRY_DIRECT_BUTTON,
   RESULT_CLOSED,
   RIGHT_CLOSED_LINE,
+  CLOSE_TX_GONE,
   LEFT_ALREADY_CLOSED,
   LEFT_ALREADY_CLOSED_TAG,
   LEFT_AFTER_FREEZE_TAG,
@@ -2085,7 +2086,7 @@ function CloserPage(props: {
   const [costIssue, setCostIssue] = useState<CostOutcome | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [closerKeys, setCloserKeys] = useState<SandboxKey | null>(null);
-  const [closeTx, setCloseTx] = useState<{ hash: string; source: string | null } | null>(null);
+  const [closeTx, setCloseTx] = useState<{ hash: string; source: string | null } | "gone" | null>(null);
   const [closedHere, setClosedHere] = useState(false);
 
   const refresh = async (escrowId: string) => {
@@ -2313,7 +2314,9 @@ function CloserPage(props: {
                   {RESULT_CLOSED}
                 </p>
                 <p className="loan-line">{RIGHT_CLOSED_LINE}</p>
-                {closeTx ? (
+                {closeTx === "gone" ? (
+                  <p className="sandbox-muted">{CLOSE_TX_GONE}</p>
+                ) : closeTx ? (
                   <TxLink
                     market={market}
                     label="Close transaction"

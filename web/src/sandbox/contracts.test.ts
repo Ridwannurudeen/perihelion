@@ -19,6 +19,7 @@ import {
   closeLinkFor,
   contractErrorCode,
   cursorLedger,
+  findCloseTxFor,
   loadEscrowFor,
   makeSandboxReader,
   repayCoveredAction,
@@ -226,6 +227,60 @@ describe("sandbox contract wiring", () => {
     const reader = makeSandboxReader({ market, server });
     const history = await reader.visitorEvents?.(market.deployer, contractId(30), contractId(31), 6000, 4900);
     expect(history?.complete).toBe(false);
+  });
+
+  const cursorAt = (ledger: number) => `${(BigInt(ledger) << 32n).toString()}-0`;
+  const ledgerOf = (cursor: string) => cursorLedger(cursor)!;
+
+  it("looks for a loan's close across the whole week the network keeps, page by page", async () => {
+    const market = marketFixture();
+    const escrow = contractId(30);
+    const settled = {
+      type: "contract",
+      ledger: 1_200,
+      txHash: "e".repeat(64),
+      topic: [xdr.ScVal.scvSymbol("loan_settled"), new Address(market.deployer).toScVal()],
+      value: xdr.ScVal.scvVoid(),
+    };
+    const requests: Array<{ startLedger?: number; cursor?: string }> = [];
+    const server = {
+      getHealth: async () => ({ status: "healthy", latestLedger: 30_000, oldestLedger: 1_000 }),
+      // Each page covers 10,000 ledgers; the close is in the first, far more than 5,000 ledgers back.
+      getEvents: async (input: { startLedger?: number; cursor?: string }) => {
+        requests.push(input);
+        const from = input.startLedger ?? ledgerOf(input.cursor!);
+        const events = from <= settled.ledger ? [settled] : [];
+        return { events, cursor: cursorAt(from + 10_000), latestLedger: 30_000 };
+      },
+      getTransaction: async () => ({ status: "NOT_FOUND" }),
+    } as unknown as Parameters<typeof makeSandboxReader>[0]["server"];
+    const reader = makeSandboxReader({ market, server });
+    await expect(reader.findCloseTx?.(escrow, 30_000)).resolves.toEqual({ hash: settled.txHash, source: null });
+    expect(requests[0]?.startLedger).toBe(1_020);
+    expect(requests.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("says a settled loan's close is gone when the whole kept week has no close for it, and not when the read failed", async () => {
+    const market = marketFixture();
+    const quiet = {
+      getHealth: async () => ({ status: "healthy", latestLedger: 30_000, oldestLedger: 1_000 }),
+      getEvents: async (input: { startLedger?: number; cursor?: string }) => {
+        const from = input.startLedger ?? ledgerOf(input.cursor!);
+        return { events: [], cursor: cursorAt(from + 10_000), latestLedger: 30_000 };
+      },
+      getLatestLedger: async () => ({ sequence: 30_000 }),
+    } as unknown as Parameters<typeof makeSandboxReader>[0]["server"];
+    const reader = makeSandboxReader({ market, server: quiet });
+    const at = async () => ({ sequence: 30_000, closeTime: 1 });
+    await expect(findCloseTxFor({ market, reader: { ...reader, latestLedger: at } }, contractId(30))).resolves.toBe("gone");
+    const broken = {
+      ...reader,
+      latestLedger: at,
+      findCloseTx: async () => {
+        throw new Error("getEvents unavailable");
+      },
+    };
+    await expect(findCloseTxFor({ market, reader: broken }, contractId(30))).resolves.toBeNull();
   });
 
   it("follows the cursor through empty pages and then reads only what is new", async () => {
