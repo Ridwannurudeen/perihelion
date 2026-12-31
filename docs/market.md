@@ -15,6 +15,10 @@ These show the problem, not demand for our product. We found no holder or issuer
 
 ## First customer
 
+Our planned first customer is a company that holds WisdomTree's WTGX and needs USDC after the fund's 3:30 p.m. New York cut-off. WTGX's rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet. [The pilot](pilot.md).
+
+### Where the need could grow
+
 **We expect the need to be largest where shares are slow to cash out.** The clearest case we found is a bond, not a fund:
 
 - **SPX**, a [bond linked to an issuer's stake in SpaceX](https://de000a4argt1.register.nyala.de/Anleihebedingungen_SpaceX_Token_ISIN_DE000A4ARGT1.pdf), is due to end on 30 January 2029 and pays in euros. Its issuer may extend it to 2031 or repay it early. RedStone valued it at $26.9 million in October 2026. On 27 December the ledger showed no way to sell it for USDC ([check](../scripts/market/exit-check-2026-12-27.json)). Its token has the freeze and take-back controls our contracts are built for, and all 101 approved accounts that hold it can sign for themselves; one of them holds 82% ([scan](../scripts/market/holder-scan-spx-2026-12-27.json)). Three things stand in the way: SpaceX shares have a public price, but we found none for this bond, which pays face value plus 85% of the issuer's gain on its stake; a German register records every transfer, and nobody has confirmed that a contract may hold the bond; and a buyer may have to hold it until 2029 or later. The terms say it can be transferred, and we found no ban on using it for a loan. The file we read does not match the fingerprint in the token's own listing, so confirm the terms with the issuer.
@@ -25,8 +29,6 @@ We also found two private credit funds launched for Stellar:
 - **WisdomTree's CRDT** offers daily liquidity and [pays redemptions two days later](https://ir.wisdomtree.com/news-events/press-releases/detail/755/wisdomtree-brings-private-credit-onchain-with-the-launch-of), so the wait is short. Its token has the freeze and take-back controls our contracts are built for. On 27 December 2026, 48 of the 49 approved accounts that hold it could sign a loan alone ([scan](../scripts/market/holder-scan-crdt-2026-12-27.json)). It is tiny on Stellar: about 36,000 shares, three quarters of them in one account.
 
 A buyer of slow shares would have to hold them, so it would want a larger discount than in our example. None of these issuers has joined, and we have asked no holder yet. [The market page](https://perihelion.gudman.xyz/market#assets) puts the same questions to six assets: five were found on the ledger, including one that does not need us; VALTS was not found on the ledger.
-
-The simplest first integration is WisdomTree's WTGX, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet.
 
 ## Why lenders stay away
 

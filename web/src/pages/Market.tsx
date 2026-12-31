@@ -252,7 +252,8 @@ export default function Market({
           must still approve each loan&apos;s escrow.
         </p>
         <p>
-          The simplest first integration is WisdomTree&apos;s WTGX, because its
+          Our planned first customer is a company that holds WisdomTree&apos;s
+          WTGX and needs USDC after the fund&apos;s 3:30 p.m. New York cut-off. WTGX&apos;s
           rules match what we built and most funded accounts can sign for themselves.
           It can be sold or redeemed quickly, so the need there is narrow: an
           empty dealer inventory, a large position, or a holder who does not

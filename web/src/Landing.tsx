@@ -485,7 +485,9 @@ export default function Landing({
           <p>
             Optional test market: the buyer&apos;s locked cash is deposited in
             the pool and earns interest while the loan is open.{" "}
-            <a href="/app?market=working">A test of locked cash that earns in the pool</a>
+            <a href="/app?market=working">A test of locked cash that earns in the pool</a>.
+            A loss in the pool reaches that deposit, which can then fall below
+            the debt and leave lenders short.
           </p>
         </div>
       </section>
@@ -494,19 +496,12 @@ export default function Landing({
         <h2>Who would use it first?</h2>
         <div>
           <p>
-            We expect the need to be largest where shares are slow to cash out.
-            One example is a SpaceX-linked bond on Stellar, due to end in 2029.
-            We found no way to sell it for USDC on the ledger and no price
-            source for it, and its issuer has not joined.{" "}
-            <a href="/market#assets">Six real assets: five found on the ledger, VALTS not found</a>
-          </p>
-          <p>
-            WisdomTree&apos;s WTGX is the simplest first integration. It often
-            sells quickly, so the need there is narrow: a company that holds it
-            and needs USDC after the fund&apos;s cut-off, 3:30 p.m. in New York,
-            when the fund&apos;s dealer has paused trading, the position is too
-            large for it, or the company does not want to sell. We have not yet
-            confirmed with a holder how often that happens.
+            Our planned first customer is a company that holds WisdomTree&apos;s
+            WTGX and needs USDC after the fund&apos;s 3:30 p.m. New York cut-off.
+            WTGX often sells quickly, so the need there is narrow: when the
+            fund&apos;s dealer has paused trading, the position is too large for
+            it, or the company does not want to sell. We have not yet confirmed
+            with a holder how often that happens.
           </p>
           <p>
             We scanned the holders of two tokenized funds on Stellar on 22
@@ -519,6 +514,13 @@ export default function Landing({
             WTGX&apos;s issuer would approve each loan&apos;s own contract,
             never the lending pool. It has not joined.{" "}
             <a href="/market#holders">The scan and the market</a>
+          </p>
+          <p>
+            Later, we expect the need to be largest where shares are slow to
+            cash out. One example is a SpaceX-linked bond on Stellar, due to end
+            in 2029. We found no way to sell it for USDC on the ledger and no
+            price source for it, and its issuer has not joined.{" "}
+            <a href="/market#assets">Six real assets: five found on the ledger, VALTS not found</a>
           </p>
         </div>
       </section>

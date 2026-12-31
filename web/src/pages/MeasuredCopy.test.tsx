@@ -198,7 +198,7 @@ describe("market comparison and first customer copy", () => {
 
   it("uses the same first customer words on the market and paid-buyer pages", () => {
     const firstCustomer =
-      "The simplest first integration is WisdomTree&#x27;s WTGX, because its rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet.";
+      "Our planned first customer is a company that holds WisdomTree&#x27;s WTGX and needs USDC after the fund&#x27;s 3:30 p.m. New York cut-off. WTGX&#x27;s rules match what we built and most funded accounts can sign for themselves. It can be sold or redeemed quickly, so the need there is narrow: an empty dealer inventory, a large position, or a holder who does not want to sell. No issuer has joined yet.";
     expect(renderToStaticMarkup(createElement(Market))).toContain(firstCustomer);
   });
 });

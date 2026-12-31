@@ -100,7 +100,7 @@ function navLinks(sandbox: boolean): NavLink[] {
   };
   const all: NavLink[] = [evidence, ...routeLinks];
   const orderKey = (href: string) =>
-    href === "/app?loan=frozen" || href === "/security#measured"
+    href === "/app?loan=clawback" || href === "/security#measured"
       ? "loan-evidence"
       : href;
   const order = new Map<string, number>(

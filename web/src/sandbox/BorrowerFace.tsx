@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { ReaderOrbit } from "../components/ReaderOrbit";
-import { loanEvidenceHref } from "../lib/loan-evidence";
+import { embeddedLoanEvidence, parseLoanEvidence } from "../lib/loan-evidence";
 import * as text from "./borrower-copy";
 import { borrowerView, type BorrowCard } from "./borrower-view";
 import {
@@ -115,7 +115,7 @@ export function BorrowerFace(props: BorrowerFaceProps) {
   const { state, ticket, card } = borrowerView(props);
   const hasLoan = state !== "first" && state !== "reading";
   const running = state === "open" || state === "frozen" || state === "taken";
-  const hasEvidence = loanEvidenceHref() === text.FROZEN_LOAN_HREF;
+  const hasEvidence = parseLoanEvidence(embeddedLoanEvidence()).available;
   const cardLinks = card.links.filter((link) => hasEvidence || !link.needsEvidence);
   const cannotStart =
     busy === null && (props.startBlocked || (props.accounts !== null && !props.booted));

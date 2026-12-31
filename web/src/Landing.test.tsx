@@ -102,6 +102,9 @@ describe("landing links", () => {
     expect(actionsOf(html)).not.toContain("/app?market=working");
     const buyer = html.slice(html.indexOf('id="buyer"'), html.indexOf('id="borrower"'));
     expect(buyer).toContain('href="/app?market=working"');
+    expect(buyer).toContain(
+      "A loss in the pool reaches that deposit, which can then fall below the debt and leave lenders short.",
+    );
   });
 
   it("opens with the claim and its picture, then the proof, the buyer, the price and the live question", () => {
@@ -169,7 +172,7 @@ describe("landing links", () => {
     expect(html).toContain(
       'href="/market#assets">Six real assets: five found on the ledger, VALTS not found</a>',
     );
-    expect(html).toContain("the simplest first integration. It often sells quickly, so the need there is narrow");
+    expect(html).toContain("Our planned first customer is a company that holds WisdomTree&#x27;s WTGX and needs USDC after the fund&#x27;s 3:30 p.m. New York cut-off. WTGX often sells quickly, so the need there is narrow");
     const actions = actionsOf(html);
     expect((actions.match(/<a /g) ?? []).length).toBe(3);
     expect(actions).toContain(
@@ -212,7 +215,7 @@ describe("landing links", () => {
     );
     expect(html).toContain("a price fall of about 0.6% can cost them the shares");
     expect(html).toContain(
-      "needs USDC after the fund&#x27;s cut-off, 3:30 p.m. in New York, when the fund&#x27;s dealer has paused trading, the position is too large for it, or the company does not want to sell.",
+      "needs USDC after the fund&#x27;s 3:30 p.m. New York cut-off. WTGX often sells quickly, so the need there is narrow: when the fund&#x27;s dealer has paused trading, the position is too large for it, or the company does not want to sell.",
     );
     expect(html).toContain("Tested locally.");
     expect(html).toContain('href="/economics">Full example</a>');

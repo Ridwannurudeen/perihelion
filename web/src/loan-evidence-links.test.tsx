@@ -14,10 +14,10 @@ describe("loan evidence links", () => {
     expect(render(fixture)).toContain('href="/app?loan=frozen"');
   });
 
-  it("points the loan evidence link at the tests before the file, then at the loan endings", () => {
+  it("points the loan evidence link at the tests before the file, then at the taken-back loan", () => {
     expect(loanEvidenceHref(null)).toBe("/security#measured");
     expect(loanEvidenceHref({ kind: "invalid" })).toBe("/security#measured");
-    expect(loanEvidenceHref(fixture)).toBe("/app?loan=frozen");
+    expect(loanEvidenceHref(fixture)).toBe("/app?loan=clawback");
   });
 
   it("adds the judge status link only when the loan evidence file exists", () => {
