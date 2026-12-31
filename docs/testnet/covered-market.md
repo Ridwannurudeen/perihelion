@@ -72,7 +72,7 @@ make verify-demo NETWORK=testnet MARKET=fresh RUN=20261224153850-300fa6   # froz
 make verify-quote NETWORK=testnet MARKET=fresh RUN=20261224143909-8ec5b4   # paid buyer
 ```
 
-The public network keeps full transactions for about 7 days. After that, add `OFFLINE=1` to check the saved receipts without the network.
+Testnet's RPC keeps a transaction's full record, with its balance changes and events, for about 7 days, so it drops these runs between 31 December 2026 and 1 January 2027. Horizon keeps every transaction's envelope and result. After the RPC drops them, the commands still check each saved receipt against Horizon, and `verify-keeper-loan` and `verify-quote` say how many transactions now rest on the saved receipts. `OFFLINE=1` checks the saved receipts without the network. The market's own contract events, which Horizon does not keep, were saved from the RPC on 31 December 2026 in [`deployments/rpc-events-fresh.json`](../../deployments/rpc-events-fresh.json), covering ledgers 6414161 to 6535092, which include every recorded run.
 
 ## Setup transactions
 
