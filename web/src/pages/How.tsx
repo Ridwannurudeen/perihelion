@@ -186,8 +186,10 @@ export default function How({
         <p>
           The issuer approves the cover once, each new escrow and each redeemer.
           Only the issuer can revoke share approval or take shares back. If the
-          issuer takes the shares back, the buyer loses the cash used. A
-          take-back can reduce the payout for every holder in the shared pool
+          issuer takes the shares back, the buyer loses the cash used to repay
+          the lender, not all it locked, and gets the rest back. The fee is paid
+          for taking the risk and does not cover the loss. A take-back can
+          reduce the payout for every holder in the shared pool
           once the loss reaches the pool. The issuer cannot move the
           loan&apos;s USDC or rewrite its terms. We use a test asset whose issuer
           we control. No real issuer has joined.

@@ -216,7 +216,7 @@ test("shares taken away: the buyer's cash pays and the page names the buyer's lo
   await expectRow(page, "Your shares", "taken by the issuer");
   await expect(main(page)).toContainText("The issuer had taken your shares.");
   await expect(main(page)).toContainText(
-    "The buyer lost about 800 and was paid 0.16. The fee does not cover that risk.",
+    "The buyer lost about 800 and was paid 0.16. The fee is paid for taking the risk and does not cover the loss.",
   );
   await expect(main(page)).not.toContainText("gave up the shares");
   await expect(

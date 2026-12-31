@@ -434,7 +434,7 @@ describe("loan evidence screen", () => {
       "A buyer locked 860 test USDC in each loan. The borrower paid 0.14 USDC for one day each time.",
     );
     expect(shown).toContain(
-      "The buyer was paid 0.14 USDC and still ended 849.86 USDC down on the taken-back loan. The fee does not price that risk. A real buyer would need a legal claim on the borrower or limits on the issuer.",
+      "The buyer was paid 0.14 USDC and still ended 849.86 USDC down on the taken-back loan. The fee is paid for taking the risk and does not cover the loss. A real buyer would need a legal claim on the borrower or limits on the issuer.",
     );
     expect(shown).toContain(
       "If the share price falls about 0.6% (to 0.99415 or lower), anyone can start an auction and then close the loan. Unless a bidder takes them first, the buyer gets all the shares for the debt.",

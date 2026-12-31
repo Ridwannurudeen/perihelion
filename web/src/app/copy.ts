@@ -381,11 +381,11 @@ export const end = {
     `Paid ${paid} for them, earned the ${fee} fee, gets ${rest} back.`,
   frozenShares: (shares: string) => `Owed ${shares} frozen shares`,
   frozenSharesText: (paid: string, fee: string, rest: string) =>
-    `Paid ${paid}, earned the ${fee} fee, gets ${rest} back. Holds no shares until the freeze is lifted. That is the risk a buyer is paid for.`,
+    `Paid ${paid}, earned the ${fee} fee, gets ${rest} back. Holds no shares until the freeze is lifted. The fee is paid for taking the risk and does not cover the loss.`,
   lost: (net: string) => `Lost ${net} test dollars`,
   closerTook: (fee: string) => `Another account closed the loan and earned ${fee} of the buyer's cash for it.`,
   lostText: (paid: string, fee: string, rest: string) =>
-    `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee does not cover that risk.`,
+    `Paid ${paid} and gets no shares, because the fund took them. Earned ${fee} and gets ${rest} back. The fee is paid for taking the risk and does not cover the loss.`,
   compare: "Compare with a buyer that pays only when it gets the shares",
   closedEarly: "You closed this as the borrower, before it was due.",
   recorded: {
@@ -437,7 +437,7 @@ export const lend = {
   whySteps: [
     "Each loan from this pool has cash locked behind it, more than the loan itself, before it opens.",
     "If a borrower does not repay, that cash can pay the loan's debt. Nobody has to sell the shares.",
-    "So a freeze or a take-back hits the buyer, who was paid for that risk. The locked cash does not cover every way to lose money.",
+    "So a freeze or a take-back hits the buyer. The buyer loses the cash used to repay the lender, not all it locked; it gets the rest back. The fee is paid for taking the risk and does not cover the loss. The locked cash does not cover every way to lose money.",
   ],
   tooMuch: (have: string) => `You have ${have} test dollars.`,
   tooMuchOut: (have: string) => `You have lent ${have}.`,
@@ -448,7 +448,7 @@ export const lend = {
 export const back = {
   title: "Back a loan",
   intro:
-    "Be the buyer, a kind of guarantor: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and the shares become yours. You take the risk that they are frozen or lose value.",
+    "Be the buyer, a kind of guarantor: lock cash for one loan and earn a fee when it opens. If the borrower repays, the cash comes back. If not, it pays the lenders and the shares become yours. The fee is paid for taking the risk and does not cover the loss. You take the risk that they are frozen or lose value.",
   asks: "People asking now",
   none: "Nobody is asking right now. Our program can be your borrower.",
   borrows: (loan: string, shares: string, term: string) =>
@@ -478,13 +478,13 @@ export const back = {
     { when: "The borrower repays", what: `You get ${locked} back and keep the ${fee} fee.` },
     { when: "The borrower does not", what: `Your cash pays the lenders about ${loan}. For that you get ${shares} shares, priced at ${shares}, and the rest of your cash back.` },
     { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
-    { when: "The fund takes them back", what: `You lose about ${loan}. This is the risk to weigh against the fee and the cheaper shares.` },
+    { when: "The fund takes them back", what: `You lose about ${loan} used to repay the lenders, not all you locked; you get the rest back. The fee is paid for taking the risk and does not cover the loss.` },
   ],
   risksPlain: [
     { when: "The borrower repays", what: "You get your cash back and keep the fee." },
     { when: "The borrower does not", what: "Your cash pays the lenders. For that you get the shares, and the rest of your cash back." },
     { when: "The fund freezes the shares", what: "You pay the same, and wait for the shares until the freeze is lifted." },
-    { when: "The fund takes them back", what: "You lose what the lenders are paid. This is the risk to weigh against the fee and the cheaper shares." },
+    { when: "The fund takes them back", what: "You lose what the lenders are paid, not all you locked; you get the rest back. The fee is paid for taking the risk and does not cover the loss." },
   ],
   lockLeast: (min: string) => `Lock at least ${min}.`,
   lockMost: (max: string) => `Lock ${max} at most.`,

@@ -102,11 +102,12 @@ export default function Economics({
       <section id="issuer-risk">
         <h2>Who bears a clawback?</h2>
         <p>
-          If the issuer takes the shares back, the buyer loses the cash used,
-          and the fee does not cover it. If the issuer takes all the shares from
-          one escrow before the buyer claims it, the buyer gets only the unused
-          cash. Other loans keep their own reserves. There is no insurance
-          fund.
+          If the issuer takes the shares back, the buyer loses the cash used to
+          repay the lender, not all it locked, and gets the rest back. The fee
+          is paid for taking the risk and does not cover the loss. If the issuer
+          takes all the shares from one escrow before the buyer claims it, the
+          buyer gets only the unused cash. Other loans keep their own reserves.
+          There is no insurance fund.
         </p>
         <p>
           Holders of NOTE seized in liquidations share losses on pooled
@@ -142,8 +143,12 @@ export default function Economics({
             <tr>
               <th scope="row">Buyer reserve</th>
               <td>
-                Stays idle in the loan&apos;s own escrow and earns nothing. Each
-                loan needs its own reserve at least as large as the principal.{" "}
+                In the main market, stays idle in the loan&apos;s own escrow and
+                earns nothing. Two optional test markets let it earn:{" "}
+                <a href="/app?market=working">working cash</a>, deposited in the
+                pool, and <a href="#earning-cash">yield cash</a>, a token that
+                gains value. Each loan needs its own reserve at least as large
+                as the principal.{" "}
                 <a href="#earning-cash">Can it earn while it waits?</a>
               </td>
             </tr>

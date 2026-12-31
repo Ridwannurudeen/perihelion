@@ -184,8 +184,9 @@ export default function Market({
       <section id="assets">
         <h2>Which real assets need this?</h2>
         <p>
-          We checked six real assets on Stellar. Pick one. We asked no issuer,
-          and none has joined.
+          We looked at six real assets on Stellar: five were found on the ledger
+          and checked, and VALTS was not found, so we could not check it. Pick
+          one. We asked no issuer, and none has joined.
         </p>
         <AssetCheck fileUrl={scanFileUrl} />
       </section>
@@ -214,9 +215,11 @@ export default function Market({
             <strong>When it should not.</strong> For the fee alone. Lending the
             same cash at {DIRECT_LOAN_PERCENT}%, our example rate, earns only{" "}
             {exampleFeeOverDirectLoan(30)} USDC less. If the issuer takes the
-            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC, as much
-            as about 200 such fees. A dealer that does not want the shares should
-            simply lend.
+            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC used to
+            repay the lender, not all it locked, and gets the rest back. That
+            is as much as about 200 such fees. The fee is paid for taking the
+            risk and does not cover the loss. A dealer that does not want the
+            shares should simply lend.
           </li>
           <li>
             <strong>Who would borrow against WTGX.</strong> A company that holds
@@ -495,8 +498,12 @@ export default function Market({
           Issuers must approve the cover, each escrow and each redeemer, and can
           still take back assets; losses in one escrow reach the shared rate only
           once someone updates it. Buyers lock cash for one
-          loan at a time and earn no interest. The <a href="/economics">buyer
-          examples</a> show when that trade can lose money.
+          loan at a time. In the main market that cash earns no interest; two
+          optional test markets let it earn:{" "}
+          <a href="/app?market=working">working cash</a>, deposited in the pool,
+          and <a href="/economics#earning-cash">yield cash</a>, a token that
+          gains value. The <a href="/economics">buyer examples</a> show when
+          that trade can lose money.
         </p>
         <p>
           Someone must also submit settlement, backing updates and redemption

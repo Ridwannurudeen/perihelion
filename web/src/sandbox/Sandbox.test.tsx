@@ -72,7 +72,7 @@ describe("sandbox page copy", () => {
       "spent about 800, has about 200 waiting in the covered escrow, and has a claim on 1,000 shares not yet collected",
     );
     expect(copy.BUYER_PARTY_TAKEBACK).toBe(
-      "lost about 800 and was paid 0.16. The fee does not cover that risk.",
+      "lost about 800 and was paid 0.16. The fee is paid for taking the risk and does not cover the loss.",
     );
     expect(copy.BORROWER_PARTY).toBe("kept the 800 and gave up the shares");
     expect(copy.PAY_BUYER_BUTTON).toBe("Pay the buyer its cash");
@@ -83,7 +83,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.USE_OWN_WALLET).toBe("Use my own testnet wallet");
     expect(copy.DIRECT_NOTE).toBe(
-      "In the first loan the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. In the second loan the buyer pays first and waits for the shares. That is the risk it takes, for a fee.",
+      "In the first loan the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. In the second loan the buyer pays first and waits for the shares. The fee is paid for taking the risk and does not cover the loss.",
     );
     expect(copy.CLOSE_NOW_LINE).toBe(
       "Your test key also took out the loan as the borrower, so you can close now. After the due time, anyone can.",
@@ -93,7 +93,7 @@ describe("sandbox page copy", () => {
     );
     expect(copy.WHAT_IT_COST_LABEL).toBe("What it cost");
     expect(copy.COST_TAKEBACK).toBe(
-      "The buyer lost about 800 and was paid only 0.16. The fee does not cover that risk.",
+      "The buyer lost about 800 and was paid only 0.16. The fee is paid for taking the risk and does not cover the loss.",
     );
     expect(copy.COST_FREEZE).toBe(
       "The buyer paid about 800 in cash and cannot receive its 1,000 shares while they are frozen. The direct borrower still owes 800.00.",

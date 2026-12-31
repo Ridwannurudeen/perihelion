@@ -497,7 +497,9 @@ export default function Security({
           approval or claw shares back. It approves the cover, each escrow and
           each redeemer. Those powers do not extend to USDC or the loan terms.
           A buyer may wait indefinitely for approval to receive GATED. If the
-          issuer takes the shares back, the buyer loses the cash used. The
+          issuer takes the shares back, the buyer loses the cash used to repay
+          the lender, not all it locked, and gets the rest back. The fee is paid
+          for taking the risk and does not cover the loss. The
           optional issuer controller lets anyone
           trigger approval for a new registered escrow once after the issuer
           delegates administration.
