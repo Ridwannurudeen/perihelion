@@ -33,6 +33,8 @@ export interface Loan {
   drawBy: number;
   state: LoanState;
   ending: Ending;
+  /** Testnet's RPC no longer keeps the transaction that closed this loan, so `ending` stays unknown. */
+  endingGone?: true;
   shareState: ShareState;
   /** What the loan owes now, interest included. Zero once closed. */
   debt: bigint;

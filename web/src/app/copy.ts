@@ -321,6 +321,7 @@ export const map = {
   paidInFull: (paid: string) => `paid in full: ${paid}`,
   notHere: "not here any more",
   unread: "could not be read yet",
+  gone: "closed over a week ago, no longer kept",
 } as const;
 
 export const freeze = {
@@ -349,6 +350,8 @@ export const end = {
   headingPaid: "The lenders were paid in full",
   headingRepaid: "The loan is repaid",
   headingUnread: "Closed. How it ended could not be read yet.",
+  headingGone:
+    "Closed. Testnet keeps how a loan ended for about a week, and this loan closed before that. Its steps are under My positions.",
   lenders: "The lenders",
   borrower: "The borrower",
   buyer: "The buyer",

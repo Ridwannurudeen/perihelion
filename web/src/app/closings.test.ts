@@ -133,7 +133,7 @@ function setup(storage = memoryStorage()) {
   const server = {
     getHealth: vi.fn(async () => ({ status: "healthy", latestLedger: 1000, oldestLedger: 1 })),
     getEvents: vi.fn(async () => ({
-      events: [{ contractId: { contractId: () => loan.escrow }, txHash: "ab" }],
+      events: [{ contractId: { contractId: () => loan.escrow }, txHash: "ab", ledger: 990 }],
       cursor: "",
       latestLedger: 1000,
     })),
@@ -211,5 +211,43 @@ describe("finding the closing transactions", () => {
     const closings = make();
     await closings.learn([loan], START);
     expect(closings.get(loan.escrow)).toBeNull();
+  });
+
+  it("says the closing is gone when the network dropped its transaction after showing its event", async () => {
+    const { server, make } = setup();
+    server.getTransaction.mockResolvedValue({ status: Api.GetTransactionStatus.NOT_FOUND, oldestLedger: 995 } as never);
+    const closings = make();
+    await closings.learn([loan], START);
+    expect(closings.get(loan.escrow)).toBeNull();
+    expect(closings.isGone(loan.escrow)).toBe(true);
+  });
+
+  it("does not call a closing gone while the network still keeps its ledger", async () => {
+    const { server, make } = setup();
+    server.getTransaction.mockResolvedValue({ status: Api.GetTransactionStatus.NOT_FOUND, oldestLedger: 1 } as never);
+    const closings = make();
+    await closings.learn([loan], START);
+    expect(closings.isGone(loan.escrow)).toBe(false);
+  });
+
+  it("says the closing is gone when the loan could have closed before the oldest ledger the network keeps", async () => {
+    const { server, make } = setup();
+    // The network keeps ledgers 950 to 1000; the loan could have closed from about ledger 925.
+    server.getHealth.mockResolvedValue({ status: "healthy", latestLedger: 1000, oldestLedger: 950 });
+    server.getEvents.mockResolvedValue({ events: [], cursor: "", latestLedger: 1000 } as never);
+    const closings = make();
+    await closings.learn([loan], START);
+    expect(server.getEvents).toHaveBeenCalledWith(expect.objectContaining({ startLedger: 970 }));
+    expect(server.getTransaction).not.toHaveBeenCalled();
+    expect(closings.get(loan.escrow)).toBeNull();
+    expect(closings.isGone(loan.escrow)).toBe(true);
+  });
+
+  it("keeps looking, and calls nothing gone, when the whole time the loan could have closed is still kept", async () => {
+    const { server, make } = setup();
+    server.getEvents.mockResolvedValue({ events: [], cursor: "", latestLedger: 1000 } as never);
+    const closings = make();
+    await closings.learn([loan], START);
+    expect(closings.isGone(loan.escrow)).toBe(false);
   });
 });

@@ -229,7 +229,7 @@ export function loanFrom(
   entries: Entries,
   reserve: Reserve | null,
   market: AppMarket,
-  closings: Pick<Closings, "get">,
+  closings: Pick<Closings, "get" | "isGone">,
 ): Loan {
   const { share, cash, pool } = market.contracts;
   const program = isProgramLoan(ref);
@@ -307,6 +307,7 @@ export function loanFrom(
     state: "closed",
     shareState,
     ending: closing?.ending ?? null,
+    ...(closing === null && closings.isGone(ref.escrow) ? { endingGone: true as const } : {}),
     paid: closing?.paid ?? null,
     closerFee: closing?.closerFee ?? 0n,
     borrowerShares,

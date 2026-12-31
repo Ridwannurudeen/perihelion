@@ -430,7 +430,7 @@ function badgeOf(loan: Loan, now: number): LoanCard["badge"] {
 
 export function endOf(loan: Loan, viewer: Viewer): LoanCard["end"] {
   if (loan.state !== "closed") return null;
-  if (loan.ending === null) return { heading: text.end.headingUnread, rows: [] };
+  if (loan.ending === null) return { heading: loan.endingGone ? text.end.headingGone : text.end.headingUnread, rows: [] };
   const paidRaw = loan.paid ?? loan.loan;
   const paid = dollars(paidRaw);
   const shares = shareCount(loan.shares);
@@ -788,7 +788,7 @@ export function mapOf(loan: Loan, viewer: Viewer): LoanMap {
       sharesPay: null,
       cashPay: null,
       borrowerPay: null,
-      lenders: { line: words.unread, paid: false },
+      lenders: { line: loan.endingGone ? words.gone : words.unread, paid: false },
     };
   }
 

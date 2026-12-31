@@ -156,9 +156,10 @@ function programRef(name: string, overrides: Partial<LoanRef> = {}): LoanRef {
   return ref(name, { quote: contractFrom(name), borrower: DESK, backer: ME, ...overrides });
 }
 
-const unread = { get: () => null };
-const ended = (closing: Closing) => ({ get: () => closing });
-const look = (loan: LoanRef, ledger: Ledger, closings: Pick<Closings, "get"> = unread): Loan =>
+const unread = { get: () => null, isGone: () => false };
+const ended = (closing: Closing) => ({ get: () => closing, isGone: () => false });
+const gone = { get: () => null, isGone: () => true };
+const look = (loan: LoanRef, ledger: Ledger, closings: Pick<Closings, "get" | "isGone"> = unread): Loan =>
   loanFrom(loan, ledger.entries, RESERVE, market, closings);
 
 describe("one loan, as the contracts hold it", () => {
@@ -207,6 +208,8 @@ describe("one loan, as the contracts hold it", () => {
       .quote(loan.quote, QuoteStatus.Drawn)
       .escrow(loan.escrow, EscrowStatus.Settled);
     expect(look(loan, closed)).toMatchObject({ state: "closed", ending: null, paid: null });
+    expect(look(loan, closed)).not.toHaveProperty("endingGone");
+    expect(look(loan, closed, gone)).toMatchObject({ state: "closed", ending: null, paid: null, endingGone: true });
     expect(look(loan, closed, ended({ ending: "repaid", paid: 9n, closerFee: 0n }))).toMatchObject({
       ending: "repaid",
       paid: 9n,
@@ -260,7 +263,7 @@ function reader(ledger: Ledger, port: Partial<ChainPort> = {}, closings?: Partia
       ...port,
     },
     market,
-    closings: { get: () => null, learn: async () => undefined, ...closings } as Closings,
+    closings: { get: () => null, isGone: () => false, learn: async () => undefined, ...closings } as Closings,
     sleep: async () => undefined,
     newerThan: () => newer,
   });

@@ -6,6 +6,7 @@
 
 import { Address as ScAddress, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Api, type Server } from "@stellar/stellar-sdk/rpc";
+import { safeStartLedger } from "../lib/events";
 import type { StorageLike } from "../sandbox/keys";
 import type { Address, Ending } from "./chain-types";
 import { APP_STORAGE_PREFIX } from "./signer";
@@ -125,8 +126,10 @@ export class Closings {
   private readonly coverId: Address;
   private readonly deployedLedger: number;
   private readonly known = new Map<Address, Closing>();
-  /** Closing transactions seen in the events, by escrow. */
-  private readonly hashes = new Map<Address, string>();
+  /** Closing transactions seen in the events, by escrow, with their ledger. */
+  private readonly hashes = new Map<Address, { hash: string; ledger: number }>();
+  /** Loans whose closing the network no longer keeps: testnet's RPC holds about a week. */
+  private readonly gone = new Set<Address>();
   private scannedFrom = Number.POSITIVE_INFINITY;
   private cursor: string | null = null;
 
@@ -153,15 +156,25 @@ export class Closings {
     return this.known.get(escrow) ?? null;
   }
 
+  /** The loan closed, but before the oldest ledger the network still keeps, so how it ended cannot be read. */
+  isGone(escrow: Address): boolean {
+    return this.gone.has(escrow);
+  }
+
   /** Look for the closings of these loans, most wanted first. */
   async learn(loans: readonly ClosingLoan[], now: number): Promise<void> {
-    const wanted = loans.filter(({ escrow }) => !this.known.has(escrow));
+    const wanted = loans.filter(({ escrow }) => !this.known.has(escrow) && !this.gone.has(escrow));
     if (wanted.length === 0) return;
     if (wanted.some(({ escrow }) => !this.hashes.has(escrow))) await this.scan(wanted, now);
     const found = wanted.filter(({ escrow }) => this.hashes.has(escrow)).slice(0, MAX_PER_READ);
     await Promise.all(
       found.map(async (loan) => {
-        const tx = await this.server.getTransaction(this.hashes.get(loan.escrow)!);
+        const seen = this.hashes.get(loan.escrow)!;
+        const tx = await this.server.getTransaction(seen.hash);
+        if (tx.status === Api.GetTransactionStatus.NOT_FOUND && tx.oldestLedger > seen.ledger) {
+          this.gone.add(loan.escrow);
+          return;
+        }
         if (tx.status !== Api.GetTransactionStatus.SUCCESS) return;
         const events = tx.events.contractEventsXdr.flat();
         this.known.set(loan.escrow, closingFrom(events, loan, this.cashId, this.poolId, this.coverId));
@@ -173,14 +186,16 @@ export class Closings {
   /**
    * Read the market's "loan settled" events, on from where the last read
    * ended. One request covers about 10,000 ledgers, so an empty page is not
-   * the end.
+   * the end. A closed loan whose event is not found by the latest ledger,
+   * though it could have closed before the oldest ledger kept, is gone.
    */
   private async scan(wanted: readonly ClosingLoan[], now: number): Promise<void> {
     const health = await this.server.getHealth();
-    const oldestClose = Math.min(...wanted.map(({ notBefore }) => notBefore));
-    const estimate =
-      health.latestLedger - Math.ceil(Math.max(0, now - oldestClose) / SHORT_LEDGER_SECONDS);
-    const start = Math.max(health.oldestLedger, this.deployedLedger, estimate);
+    const estimateOf = (notBefore: number) =>
+      health.latestLedger - Math.ceil(Math.max(0, now - notBefore) / SHORT_LEDGER_SECONDS);
+    const kept = safeStartLedger(health);
+    const estimate = estimateOf(Math.min(...wanted.map(({ notBefore }) => notBefore)));
+    const start = Math.max(kept, this.deployedLedger, estimate);
     if (start < this.scannedFrom) {
       this.scannedFrom = start;
       this.cursor = null;
@@ -198,12 +213,22 @@ export class Closings {
           : { cursor: this.cursor, filters, limit: 100 },
       );
       for (const event of read.events) {
-        if (event.contractId) this.hashes.set(event.contractId.contractId(), event.txHash);
+        if (event.contractId) {
+          this.hashes.set(event.contractId.contractId(), { hash: event.txHash, ledger: event.ledger });
+        }
       }
-      if (read.cursor === "" || read.cursor === this.cursor) return;
-      this.cursor = read.cursor;
       const at = /^(\d+)-/.exec(read.cursor);
-      if (read.events.length < 100 && (!at || Number(BigInt(at[1]!) >> 32n) >= health.latestLedger)) {
+      const ended =
+        read.cursor === "" ||
+        read.cursor === this.cursor ||
+        (read.events.length < 100 && (!at || Number(BigInt(at[1]!) >> 32n) >= health.latestLedger));
+      if (read.cursor !== "") this.cursor = read.cursor;
+      if (ended) {
+        for (const { escrow, notBefore } of wanted) {
+          if (!this.hashes.has(escrow) && Math.max(this.deployedLedger, estimateOf(notBefore)) < kept) {
+            this.gone.add(escrow);
+          }
+        }
         return;
       }
     }

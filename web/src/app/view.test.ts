@@ -435,6 +435,24 @@ it("does not guess how a closed loan ended", () => {
   expect(loanCard(read, viewer).badge.label).toBe("Repaid");
 });
 
+it("says when the network no longer keeps how a closed loan ended, and where its steps are", () => {
+  const me = "GME";
+  const viewer = { me, program: "CPROGRAM", now: 1000, working: false };
+  const closed: Loan = {
+    escrow: "CLOAN", quote: "CQUOTE", borrower: "GOTHER", backer: me,
+    shares: 1000n * U, loan: 800n * U, reserve: 1000n * U, fee: U, maturity: 900, drawBy: 100,
+    state: "closed", ending: null, endingGone: true, shareState: "free", debt: 0n, paid: null, closerFee: 0n,
+    borrowerShares: 0n, backerCash: 0n, inPool: 0n, backerShares: 0n,
+  };
+  const card = loanCard(closed, viewer);
+  expect(card.title).toBe(
+    "Closed. Testnet keeps how a loan ended for about a week, and this loan closed before that. Its steps are under My positions.",
+  );
+  expect(card.title).not.toMatch(/yet/);
+  expect(card).toMatchObject({ badge: { label: "Closed", tone: "plain" }, end: { rows: [] } });
+  expect(mapOf(closed, viewer).lenders).toEqual({ line: "closed over a week ago, no longer kept", paid: false });
+});
+
 describe("closedEarlyByViewer", () => {
   const closed = { escrow: "CLOAN", borrower: "GME", backer: "CPROGRAM", ending: "paid-by-cash", maturity: 2000 } as Loan;
   const at = (me: string, now: number) => ({ me, program: "CPROGRAM", now, working: false });
