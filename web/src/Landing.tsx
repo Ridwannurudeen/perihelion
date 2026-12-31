@@ -314,7 +314,8 @@ export default function Landing({
           <p className="intro-lede">
             So before a loan opens, a buyer locks at least the loan amount in
             USDC in that loan&apos;s own contract. That cash repays the lender;
-            after a take-back the buyer loses it.
+            after a take-back the buyer loses the cash used to repay it, not
+            all it locked, and gets the rest back.
           </p>
           <p className="intro-where">
             Stellar testnet, test money, our own accounts.
@@ -384,7 +385,7 @@ export default function Landing({
       />
 
       <section className="chapter compact" id="mainnet">
-        <h2>Real mainnet take-backs, replayed. Real USDY, tested.</h2>
+        <h2>Real mainnet take-backs, replayed. In the replay the buyer takes the loss, not the lenders. Real USDY, tested.</h2>
         <div>
           <dl className="deal replay-figures">
             <div>
@@ -467,8 +468,9 @@ export default function Landing({
             {DIRECT_LOAN_PERCENT}%, our example rate, earns only{" "}
             {exampleFeeOverDirectLoan(30)} USDC less over 30 days. A dealer that
             does not want the shares should simply lend. If the issuer takes the
-            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC and the
-            fee does not cover it.
+            shares back, the buyer loses about {PAID_EXAMPLE.loan} USDC used to
+            repay the lender, not all it locked, and gets the rest back. The
+            fee is paid for taking the risk and does not cover the loss.
           </p>
           <p>
             For the borrower, a price fall of about 0.6% can cost them the
@@ -496,7 +498,7 @@ export default function Landing({
             One example is a SpaceX-linked bond on Stellar, due to end in 2029.
             We found no way to sell it for USDC on the ledger and no price
             source for it, and its issuer has not joined.{" "}
-            <a href="/market#assets">Six real assets, checked</a>
+            <a href="/market#assets">Six real assets: five found on the ledger, VALTS not found</a>
           </p>
           <p>
             WisdomTree&apos;s WTGX is the simplest first integration. It often

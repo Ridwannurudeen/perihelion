@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import localLoans from "../lib/fixtures/loan-evidence-local.json";
+import Landing from "../Landing";
 import How from "./How";
 import Market from "./Market";
 import Security from "./Security";
@@ -98,6 +99,72 @@ describe("settle rule copy matches the frozen contracts", () => {
       expect(security).toContain(gateTest);
       expect(economics).not.toContain(gateTest);
     }
+  });
+});
+
+describe("buyer risk and asset counts across judge surfaces", () => {
+  const JUDGE_DOCS = [
+    "README.md",
+    "docs/judges.md",
+    "docs/submission.md",
+    "SECURITY.md",
+    "docs/ECONOMICS.md",
+    "docs/market.md",
+    "docs/pilot.md",
+  ];
+  const OLD_WORDING =
+    /loses the cash it locked|risk its fee pays for|paid for (?:that|the) risk|risk a buyer is paid for|fee does not cover that risk|fee does not cover it|fee does not cover this loss|who was paid for that risk/i;
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const plain = (html: string) =>
+    html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+  it("gives the buyer's risk the same wording in every judge document and webpage", () => {
+    for (const doc of JUDGE_DOCS) {
+      const text = read(doc);
+      expect(text, doc).toContain("The fee is paid for taking the risk and does not cover the loss.");
+      expect(text, doc).toContain("not all it locked");
+      expect(text, doc).not.toMatch(OLD_WORDING);
+    }
+    const pages = [
+      renderToStaticMarkup(createElement(Landing, { evidence: null })),
+      renderToStaticMarkup(createElement(Market, { sandbox: false })),
+      renderToStaticMarkup(createElement(Economics, { loanEvidence: null })),
+      renderToStaticMarkup(createElement(Security)),
+      renderToStaticMarkup(createElement(How)),
+    ];
+    for (const [index, page] of pages.entries()) {
+      const text = plain(page);
+      expect(text, `page ${index}`).toContain(
+        "The fee is paid for taking the risk and does not cover the loss.",
+      );
+      expect(text, `page ${index}`).toContain("not all it locked");
+      expect(text, `page ${index}`).not.toMatch(OLD_WORDING);
+    }
+  });
+
+  it("says VALTS was not found on the ledger wherever the six assets are counted", () => {
+    for (const doc of ["README.md", "docs/judges.md", "docs/submission.md", "docs/market.md"]) {
+      const text = read(doc);
+      expect(text, doc).not.toMatch(/six real assets[^.]*checked|checked six real assets|Check six real assets/i);
+      expect(text, doc).toMatch(/VALTS[^.]{0,100}not found on the ledger/i);
+    }
+    const landing = plain(renderToStaticMarkup(createElement(Landing, { evidence: null })));
+    const market = plain(renderToStaticMarkup(createElement(Market, { sandbox: false })));
+    expect(landing).toContain("Six real assets: five found on the ledger, VALTS not found");
+    expect(market).toContain(
+      "We looked at six real assets on Stellar: five were found on the ledger and checked, and VALTS was not found, so we could not check it.",
+    );
+  });
+
+  it("says the main market pays no interest while the two optional markets let locked cash earn", () => {
+    const market = plain(renderToStaticMarkup(createElement(Market, { sandbox: false })));
+    expect(market).toContain(
+      "In the main market that cash earns no interest; two optional test markets let it earn: working cash, deposited in the pool, and yield cash, a token that gains value.",
+    );
+    const economics = plain(renderToStaticMarkup(createElement(Economics, { loanEvidence: null })));
+    expect(economics).toContain(
+      "In the main market, stays idle in the loan's own escrow and earns nothing. Two optional test markets let it earn: working cash, deposited in the pool, and yield cash, a token that gains value.",
+    );
   });
 });
 

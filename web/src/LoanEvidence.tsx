@@ -707,8 +707,9 @@ function PaidBuyerTable({ evidence }: { evidence: LoanEvidenceFile }) {
           The buyer was paid {formatFixedAmount(clawbackFee, 2)} USDC and still
           ended {formatFixedAmount(absoluteAmount(clawbackNet), 2)} USDC{" "}
           {isNegativeAmount(clawbackNet) ? "down" : "ahead"} on the taken-back
-          loan. The fee does not price that risk. A real buyer would need a legal
-          claim on the borrower or limits on the issuer.
+          loan. The fee is paid for taking the risk and does not cover the loss.
+          A real buyer would need a legal claim on the borrower or limits on the
+          issuer.
         </p>
         {untilUnfreeze ? (
           <p>

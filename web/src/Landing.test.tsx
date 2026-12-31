@@ -113,7 +113,7 @@ describe("landing links", () => {
       "A fund company (the issuer) can take its shares back or freeze them, leaving a lender nothing to sell.",
     );
     expect(html).toContain(
-      "So before a loan opens, a buyer locks at least the loan amount in USDC in that loan&#x27;s own contract. That cash repays the lender; after a take-back the buyer loses it.",
+      "So before a loan opens, a buyer locks at least the loan amount in USDC in that loan&#x27;s own contract. That cash repays the lender; after a take-back the buyer loses the cash used to repay it, not all it locked, and gets the rest back.",
     );
     expect(html).toContain("Stellar testnet, test money, our own accounts.");
     for (const step of [
@@ -159,14 +159,16 @@ describe("landing links", () => {
       "WTGX&#x27;s issuer would approve each loan&#x27;s own contract, never the lending pool. It has not joined.",
     );
     expect(html).toContain(
-      "If the issuer takes the shares back, the buyer loses about 850 USDC and the fee does not cover it.",
+      "If the issuer takes the shares back, the buyer loses about 850 USDC used to repay the lender, not all it locked, and gets the rest back. The fee is paid for taking the risk and does not cover the loss.",
     );
     expect(html).toContain(
       "On 592 of the 594 approved accounts that hold WisdomTree&#x27;s WTGX, the account&#x27;s own key can approve a loan. On the 1,019 that hold Franklin Templeton&#x27;s BENJI, none can.",
     );
     expect(html).toContain('href="/market#holders">The scan and the market</a>');
     expect(html).toContain("shares are slow to cash out");
-    expect(html).toContain('href="/market#assets">Six real assets, checked</a>');
+    expect(html).toContain(
+      'href="/market#assets">Six real assets: five found on the ledger, VALTS not found</a>',
+    );
     expect(html).toContain("the simplest first integration. It often sells quickly, so the need there is narrow");
     const actions = actionsOf(html);
     expect((actions.match(/<a /g) ?? []).length).toBe(3);
@@ -354,7 +356,10 @@ describe("landing links", () => {
       expect(html.indexOf('id="proof"')).toBeGreaterThan(-1);
       expect(html.indexOf('id="proof"')).toBeLessThan(html.indexOf('id="mainnet"'));
       expect(html.indexOf('id="mainnet"')).toBeLessThan(html.indexOf('id="buyer"'));
-      expect(html).toContain("<h2>Real mainnet take-backs, replayed. Real USDY, tested.</h2>");
+      expect(html).toContain(
+        "<h2>Real mainnet take-backs, replayed. In the replay the buyer takes the loss, not the lenders. Real USDY, tested.</h2>",
+      );
+      expect(html).not.toContain("Real mainnet take-backs, replayed. Real USDY, tested.");
     });
 
     it("leads with the three replayed figures, then the replay paragraph", () => {

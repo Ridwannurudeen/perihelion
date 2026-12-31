@@ -147,9 +147,24 @@ it("says who the buyer is, what it earns, when it should not and who would use i
   expect(html.indexOf('id="buyer"')).toBeLessThan(html.indexOf('id="holders"'));
   expect(html).toContain("locks 860 USDC behind an 850 USDC loan for 30 days and is paid 4.24 USDC at the start");
   expect(html).toContain("Lending the same cash at 5%, our example rate, earns only 0.71 USDC less.");
+  expect(html).toContain(
+    "If the issuer takes the shares back, the buyer loses about 850 USDC used to repay the lender, not all it locked, and gets the rest back. That is as much as about 200 such fees. The fee is paid for taking the risk and does not cover the loss.",
+  );
   expect(html).toContain("A dealer that does not want the shares should simply lend.");
   expect(html).toContain("No dealer has agreed to them");
   expect(html).toContain("cut-off, 3:30 p.m. in New York, when");
+});
+
+it("says five of the six assets were found on the ledger and that locked cash earns in two optional markets", () => {
+  const html = renderToStaticMarkup(<Market sandbox={false} />).replace(/<!-- -->/g, "");
+  const assets = html.slice(html.indexOf('id="assets"'), html.indexOf('id="sell-or-borrow"'));
+  expect(assets).toContain(
+    "We looked at six real assets on Stellar: five were found on the ledger and checked, and VALTS was not found, so we could not check it.",
+  );
+  const risks = html.slice(html.indexOf('id="risks"'), html.indexOf("</section>", html.indexOf('id="risks"')));
+  expect(risks).toContain(
+    "Buyers lock cash for one loan at a time. In the main market that cash earns no interest; two optional test markets let it earn: <a href=\"/app?market=working\">working cash</a>, deposited in the pool, and <a href=\"/economics#earning-cash\">yield cash</a>, a token that gains value.",
+  );
 });
 
 it("does not deny the sandbox's public loans once the sandbox is deployed", () => {

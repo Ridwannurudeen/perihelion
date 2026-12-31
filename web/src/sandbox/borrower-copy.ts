@@ -151,7 +151,7 @@ export const PAID_FROM_CASH =
 export const KEPT_AND_GAVE_UP = "You kept the 800.00 you borrowed and gave up the shares.";
 export const KEPT_ONLY = "You kept the 800.00 you borrowed.";
 export const BUYER_LOSS =
-  "The buyer lost about 800 and was paid 0.16. The fee does not cover that risk.";
+  "The buyer lost about 800 and was paid 0.16. The fee is paid for taking the risk and does not cover the loss.";
 export const SEE_BOTH_LOANS = "See both loans side by side";
 
 export const REPAID_CARD_TITLE = "The buyer's cash was not needed";

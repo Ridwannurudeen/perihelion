@@ -2,7 +2,7 @@
 
 The contracts hold test assets only. No outside audit and no human audit has been done. Do not treat these contracts as production-ready.
 
-**Who can lose what.** If the issuer takes the shares back and the loan is not repaid, the buyer loses the cash that closes it. A bidder who won shares in a liquidation can lose them to a take-back too. Blend's backstop (the pool's safety fund), then the USDC lenders, can lose to a late liquidation or to a stranger who defaults on purpose. A borrower who does not repay loses its shares; one who repays after a take-back gets only the shares the issuer left.
+**Who can lose what.** If the issuer takes the shares back and the loan is not repaid, the buyer loses the cash used to repay the lender, not all it locked; it gets the rest back. A bidder who won shares in a liquidation can lose them to a take-back too. Blend's backstop (the pool's safety fund), then the USDC lenders, can lose to a late liquidation or to a stranger who defaults on purpose. A borrower who does not repay loses its shares; one who repays after a take-back gets only the shares the issuer left.
 
 **What our local tests show, against Blend's own contract files.** An unrelated account closes a frozen loan from the buyer's cash once it is due or in a live auction. Taking back one loan's shares leaves other borrowers and buyers alone. A liquidator without the issuer's approval never gets the shares. The pool admin's owner cannot push a live loan into liquidation through settings.
 
@@ -53,7 +53,7 @@ The same loan with and without cover (freeze, auction timing, approvals) is meas
 
 - **No guaranteed price, return or delivery.** The buyer's cash closes the loan. Shares can stay undelivered until the issuer authorizes the recipient and the backing allows it.
 - **The loan does not close at the moment of the freeze.** Anyone but the borrower has to wait until the loan is due, in a live auction or free of debt.
-- **The buyer bears a take-back.** The buyer loses the cash used, and a fee does not cover it.
+- **The buyer bears a take-back.** The buyer loses the cash used to repay the lender, not all it locked; it gets the rest back. The fee is paid for taking the risk and does not cover the loss.
 - **Liquidation does not remove debt.** The debt moves to the bidder, or what is left moves to Blend's backstop.
 - **A take-back loss is shared only after a sync.** A loss in one escrow enters the shared redemption rate once that loan's orphans are synced. A frozen escrow cannot be synced until it is thawed, so follow the [procedure for frozen escrows](#operational-and-issuer-limits) before taking shares back from one.
 - **No production price guard.** The price is a mock we set; a production market needs a real feed and a guard.

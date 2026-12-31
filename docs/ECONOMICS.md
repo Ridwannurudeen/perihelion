@@ -33,11 +33,11 @@ GATED means the issuer's shares and NOTE our receipt for them. The escrow is the
 
 ### Capital efficiency
 
-**The reserve earns nothing while it waits.** It is never supplied to Blend. It must be at least the principal, and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). What is not used comes back and can back another loan.
+**In the core contracts, the reserve earns nothing while it waits.** It is never supplied to Blend. It must be at least the principal, and one reserve cannot back a second loan (`second_loan_needs_its_own_reserve`). What is not used comes back and can back another loan. The optional [working cash](working-cash.md) and [yield cash](yield-cash.md) test markets let locked cash earn instead.
 
 ### Risks
 
-- **The issuer takes the shares back.** Before the buyer's `claim`, that leaves it without shares from that escrow; it still receives the remaining cash (`clawback_on_one_loan_is_isolated`). **The fee does not cover this loss.** In our example the reserve spends 850 USDC to repay Blend, and the buyer keeps the 10 USDC leftover and the fee: `860 - 10 - 4.24 = 845.76 USDC` lost before Blend's interest (850 USDC without the fee).
+- **The issuer takes the shares back.** Before the buyer's `claim`, that leaves it without shares from that escrow; it still receives the remaining cash (`clawback_on_one_loan_is_isolated`). **The fee is paid for taking the risk and does not cover the loss.** The buyer loses the cash used to repay the lender, not all it locked; it gets the rest back. In our example the reserve spends 850 USDC to repay Blend, and the buyer keeps the 10 USDC leftover and the fee: `860 - 10 - 4.24 = 845.76 USDC` lost before Blend's interest (850 USDC without the fee).
 - **The shares fall further.** If GATED is worth less than the buyer paid, the buyer loses the difference. Its loss is capped at the reserve.
 - **A bidder takes the shares first.** An outsider who fills a liquidation auction takes NOTE and matching debt. The buyer then gets fewer shares or none, and pays at most its fair share of the reserve.
 - **No way out after `open`.** `cancel` works only before (`buyer_can_cancel_funded_escrow`). After that the buyer can `settle` only like any stranger: once the loan is due, in a live auction or free of debt, and paying any top-up itself. If the debt exceeds the reserve and nobody adds the rest, the loan stays `Open` and the reserve stays locked.

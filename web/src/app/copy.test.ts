@@ -28,6 +28,24 @@ describe("the app's words", () => {
     }
   });
 
+  it("gives the buyer's risk one wording and never says a fee covers the loss", () => {
+    const risk = "The fee is paid for taking the risk and does not cover the loss.";
+    expect(text.end.frozenSharesText("850.00", "4.24", "10.00")).toContain(risk);
+    expect(text.end.lostText("850.00", "4.24", "10.00")).toContain(risk);
+    expect(text.back.intro).toContain(risk);
+    expect(text.lend.whySteps.join(" ")).toContain(
+      "The buyer loses the cash used to repay the lender, not all it locked; it gets the rest back.",
+    );
+    expect(text.lend.whySteps.join(" ")).toContain(risk);
+    expect(text.back.risks("1,000.00", "850.00", "1,000", "4.24").map((one) => one.what).join(" ")).toContain(risk);
+    expect(text.back.risksPlain.map((one) => one.what).join(" ")).toContain(risk);
+    for (const sentence of all) {
+      expect(sentence).not.toMatch(
+        /\b(?:paid for (?:that|the) risk|risk a buyer is paid for|risk its fee pays for)\b/i,
+      );
+    }
+  });
+
   it("answer every way a step can fail", () => {
     for (const [kind, sentence] of Object.entries(text.FAILED)) {
       expect(sentence.length, kind).toBeGreaterThan(20);

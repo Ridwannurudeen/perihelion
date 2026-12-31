@@ -84,7 +84,7 @@ export const COL_LEFT = "Buyer pays only on delivery";
 export const COL_RIGHT = "Perihelion";
 
 export const DIRECT_NOTE =
-  "In the first loan the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. In the second loan the buyer pays first and waits for the shares. That is the risk it takes, for a fee.";
+  "In the first loan the shares sit in Blend, and our contract pays only in exchange for them. That rule is ours, not Blend's: Blend itself would accept a repayment while the shares stay frozen. In the second loan the buyer pays first and waits for the shares. The fee is paid for taking the risk and does not cover the loss.";
 
 export const BUYER_SIDES_NOTE =
   "The direct loan's buyer is our own desk contract and is paid no fee. The covered loan's buyer is paid 0.16.";
@@ -132,7 +132,7 @@ export const LENDERS_PARTY_ONE = "repaid in full";
 export const BUYER_PARTY =
   "spent about 800, has about 200 waiting in the covered escrow, and has a claim on 1,000 shares not yet collected";
 export const BUYER_PARTY_TAKEBACK =
-  "lost about 800 and was paid 0.16. The fee does not cover that risk.";
+  "lost about 800 and was paid 0.16. The fee is paid for taking the risk and does not cover the loss.";
 export const BORROWER_PARTY = "kept the 800 and gave up the shares";
 
 export const WHAT_IT_COST_LABEL = "What it cost";
@@ -143,7 +143,7 @@ export const COST_FROZEN_OPEN_LIFTED =
 export const COST_LIFTED_COLLECTED =
   "The buyer paid about 800 in cash and has collected its 1,000 shares. The direct borrower still owes 800.00.";
 export const COST_TAKEBACK =
-  "The buyer lost about 800 and was paid only 0.16. The fee does not cover that risk.";
+  "The buyer lost about 800 and was paid only 0.16. The fee is paid for taking the risk and does not cover the loss.";
 export const COST_DIRECT_EARLY =
   "The buyer spent about 800 on the Perihelion loan and holds a claim on 1,000 shares it cannot receive while frozen.";
 export const COST_DIRECT_AFTER =
