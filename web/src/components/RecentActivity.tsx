@@ -158,8 +158,10 @@ export function RecentActivity({
           <h2>Recent activity</h2>
         </div>
         <p className="activity-sub">
-          What the selected loan's escrow reported on the chain in the last
-          week, and any redemptions by the holder whose address you enter.
+          What the selected loan's escrow reported on the chain, and any
+          redemptions by the holder whose address you enter. The network keeps
+          the last week; older events of the live market come from our saved
+          record and are marked.
         </p>
       </div>
 
