@@ -7,6 +7,7 @@ import { parseDeploymentText, type Deployment } from "./deployment.ts";
 import { parseEarnLoans } from "./earn-loans.ts";
 import { parseEvidence } from "./evidence.ts";
 import { CLOCK_SKEW_MS, parseLoanEvidence } from "./loan-evidence.ts";
+import { parseSavedEvents, SAVED_EVENTS_FILE } from "./saved-events.ts";
 import { parseTitleHistory } from "./title.ts";
 import { parseMarketConfig, type MarketConfig } from "../sandbox/market.ts";
 
@@ -351,6 +352,38 @@ export function parseTitleHistoryForBuild(
     }
     if (deployment && view.run && view.run.desk !== deployment.contracts.titleDesk) return null;
   }
+  return parsed;
+}
+
+/**
+ * The saved RPC events (`deployments/rpc-events-fresh.json`), for the market
+ * they were saved from only. A release build refuses a record that does not
+ * parse rather than show part of it.
+ */
+export function parseSavedEventsForBuild(
+  raw: string | null,
+  release: boolean,
+  deployment: Deployment | null = null,
+): unknown {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (error) {
+    if (release) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${SAVED_EVENTS_FILE} is not valid JSON: ${message}. Fix or remove it before a release build.`);
+    }
+    return null;
+  }
+  const view = parseSavedEvents(parsed);
+  if (view === null) {
+    if (release) {
+      throw new Error(`${SAVED_EVENTS_FILE} fails the saved-events schema. Fix or remove it before a release build.`);
+    }
+    return null;
+  }
+  if (deployment && !view.contracts.includes(deployment.contracts.cover)) return null;
   return parsed;
 }
 

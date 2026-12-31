@@ -15,6 +15,7 @@
 
 import { StrKey, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Api } from "@stellar/stellar-sdk/rpc";
+import type { SavedEvents } from "./saved-events";
 
 export interface RawActivityEvent {
   id: string;
@@ -47,6 +48,8 @@ export interface ActivityEventBase {
   operationIndex: number;
   /** Holder for cover events, buyer or borrower for escrow events. */
   account: string | null;
+  /** Read from the dated record of saved RPC events, not from the network now. */
+  saved?: true;
 }
 
 export type ActivityEvent =
@@ -429,11 +432,22 @@ export interface ActivityResult {
   scannedPages: number;
   /** Why the scan is incomplete, when it is. */
   incompleteReason: string | null;
+  /** Ledgers before the network's window whose events come from the saved record, when any do. */
+  saved?: SavedSpan;
+}
+
+export interface SavedSpan {
+  file: string;
+  readAt: string;
+  fromLedger: number;
+  toLedger: number;
 }
 
 export interface ActivityScanOptions {
   pageLimit?: number;
   maxPages?: number;
+  /** Events saved from the RPC before it dropped them, used for the ledgers it no longer keeps. */
+  saved?: SavedEvents | null;
 }
 
 /** Ledgers to stay inside the oldest edge: the window moves while we read. */
@@ -496,6 +510,45 @@ export async function loadActivity(
   server: ActivityEventSource,
   query: ActivityQuery,
   options: ActivityScanOptions = {},
+): Promise<ActivityResult> {
+  return withSaved(await loadLiveActivity(server, query, options), query, options.saved ?? null);
+}
+
+/**
+ * Add the saved events of the ledgers the network no longer keeps: those of
+ * the cover and the selected escrow from before the live scan's first ledger.
+ * Each is marked as saved, and the result names the record and its ledgers.
+ */
+export function withSaved(
+  result: ActivityResult,
+  query: ActivityQuery,
+  saved: SavedEvents | null,
+): ActivityResult {
+  if (!saved || !result.range || saved.fromLedger >= result.range.fromLedger) return result;
+  if (!saved.contracts.includes(query.coverId)) return result;
+  const before = result.range.fromLedger;
+  const older: ActivityEvent[] = [];
+  for (const raw of saved.events) {
+    if (raw.ledger >= before) continue;
+    const event = decodeActivityEvent(raw, { coverId: query.coverId, escrowId: query.escrowId });
+    if (event) older.push({ ...event, saved: true });
+  }
+  return {
+    ...result,
+    events: sortActivityEvents([...filterActivityEvents(older, query), ...result.events]),
+    saved: {
+      file: saved.file,
+      readAt: saved.readAt,
+      fromLedger: saved.fromLedger,
+      toLedger: Math.min(saved.toLedger, before - 1),
+    },
+  };
+}
+
+async function loadLiveActivity(
+  server: ActivityEventSource,
+  query: ActivityQuery,
+  options: ActivityScanOptions,
 ): Promise<ActivityResult> {
   const pageLimit = options.pageLimit ?? PAGE_LIMIT;
   const maxPages = options.maxPages ?? MAX_PAGES;

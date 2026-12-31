@@ -5553,6 +5553,20 @@ a {
   line-height: 1.45;
   color: var(--ink-soft);
 }
+.activity-saved-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.activity-saved {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
 .activity-names {
   margin: 8px 0 0;
   font-size: 12px;

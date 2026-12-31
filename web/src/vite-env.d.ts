@@ -5,6 +5,7 @@ declare const __LOAN_EVIDENCE__: unknown;
 declare const __EARN_LOANS__: unknown;
 declare const __RUN_LOANS__: import("./lib/run-loans").RunLoans;
 declare const __TITLE_HISTORY__: unknown;
+declare const __SAVED_EVENTS__: unknown;
 declare const __SITE_REPO_URL__: string;
 declare const __TESTNET_PROOFS__: import("./lib/liveProof").LiveProofReads | null;
 declare const __LOCAL_DEPLOYMENT__: boolean;

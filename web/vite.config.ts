@@ -27,6 +27,7 @@ import {
   parseEvidenceForBuild,
   parseLoanEvidenceForBuild,
   parseReleaseBuildFlag,
+  parseSavedEventsForBuild,
   parseTitleHistoryForBuild,
   requireEvidenceOnMarket,
   sandboxMarketsForBuild,
@@ -128,6 +129,12 @@ function readTitleHistory(release: boolean, deployment: Deployment | null): unkn
   const file = DEPLOYMENT_ROUTES["/deployments/title-history.json"];
   const raw = file && existsSync(file) ? readFileSync(file, "utf8") : null;
   return parseTitleHistoryForBuild(raw, release, deployment);
+}
+
+/** The covered market's events saved from the RPC before it dropped them; embedded, not served. */
+function readSavedEvents(release: boolean, deployment: Deployment | null): unknown {
+  const file = deploymentPath("rpc-events-fresh.json");
+  return parseSavedEventsForBuild(existsSync(file) ? readFileSync(file, "utf8") : null, release, deployment);
 }
 
 /**
@@ -437,6 +444,7 @@ export default defineConfig(async ({ command }) => {
     __EARN_LOANS__: JSON.stringify(earnLoans),
     __RUN_LOANS__: JSON.stringify(readRunLoans(testnetDeployment)),
     __TITLE_HISTORY__: JSON.stringify(titleHistory),
+    __SAVED_EVENTS__: JSON.stringify(readSavedEvents(release, testnetDeployment)),
     __SITE_REPO_URL__: JSON.stringify(sourceRepoUrl()),
     __LOCAL_DEPLOYMENT__: JSON.stringify(
       command === "serve" || localDeployment,

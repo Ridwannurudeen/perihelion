@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
 import { ActivityFeed, type ActivityFeedState } from "../lib/activityFeed";
 import { rpcServer } from "../lib/chain";
+import { embeddedSavedEvents } from "../lib/saved-events";
 import type { Deployment } from "../lib/deployment";
 import {
   loadActivity,
@@ -64,6 +65,11 @@ function eventDetail(event: ActivityEvent): string {
   }
 }
 
+/** "2026-12-31 06:38 UTC" from an ISO time. */
+function savedTime(iso: string): string {
+  return `${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 /**
  * Live feed of the cover's redemption events for one holder and the selected
  * loan escrow's events, read with RPC `getEvents`. Shows the queried ledger
@@ -107,8 +113,9 @@ export function RecentActivity({
   ].join("|");
 
   useEffect(() => {
+    const saved = deployment.network === "testnet" ? embeddedSavedEvents() : null;
     const feed = new ActivityFeed(
-      (query) => loadActivity(rpcServer(deployment), query),
+      (query) => loadActivity(rpcServer(deployment), query, { saved }),
       setState,
     );
     feedRef.current = feed;
@@ -241,6 +248,16 @@ export function RecentActivity({
           <strong>{formatInteger(result.range.fromLedger)}</strong>.
         </p>
       ) : null}
+      {result?.saved ? (
+        <p className="activity-saved-note">
+          Events from ledger <strong>{formatInteger(result.saved.fromLedger)}</strong> to{" "}
+          <strong>{formatInteger(result.saved.toLedger)}</strong> come from the
+          record we saved from testnet&apos;s RPC on {savedTime(result.saved.readAt)},{" "}
+          <code>{result.saved.file}</code>, because the network no longer serves
+          them. Those rows are marked &ldquo;saved&rdquo;. Each still links its
+          transaction, which Horizon keeps.
+        </p>
+      ) : null}
 
       {state.loading ? (
         <Spinner
@@ -298,6 +315,11 @@ export function RecentActivity({
                       <span className="activity-ledger">
                         ledger {formatInteger(event.ledger)}
                       </span>
+                      {event.saved ? (
+                        <span className="activity-saved" title="From the saved record, not read from the network now">
+                          saved
+                        </span>
+                      ) : null}
                     </div>
                     <div className="activity-body">
                       <strong>{eventTitle(event)}</strong>
