@@ -2371,7 +2371,7 @@ describe("reconciliation output, CLI and configuration", () => {
       mode: "reconcile",
       overrides: { network: "local", deploymentPath: "deployments/local.json" },
       help: false,
-      reconcile: { outputDir: "reports/recon", holders: [RECORDED_HOLDER] },
+      reconcile: { outputDir: "reports/recon", holders: [RECORDED_HOLDER], savedEventsPath: null },
     });
     expect(parseArgs(["once", "--network", "testnet"])).toEqual({
       mode: "once",

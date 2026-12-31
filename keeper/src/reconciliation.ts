@@ -52,6 +52,7 @@ import {
   type LedgerObserver,
   type ReadResult,
 } from "./reads.js";
+import { readSavedEventRecord, savedEventsIn, type SavedEventRecord } from "./saved-events.js";
 
 export type { ReadResult } from "./reads.js";
 
@@ -68,6 +69,8 @@ Options:
   --out <directory>            output directory for reconciliation.json and reconciliation.md
                                (default: reconciliation-report)
   --holder <address>           extra holder or counterparty to include (repeatable)
+  --saved-events <path>        saved RPC event record, read for the ledgers the RPC
+                               no longer keeps (deployments/rpc-events-fresh.json)
 The reconcile command is read-only: it signs and sends nothing.
 It writes JSON and a Markdown report with a legal ownership notice in the header.`;
 
@@ -79,11 +82,14 @@ export interface ReconcileCliArgs {
   outputDir: string | null;
   holders: string[];
   help: boolean;
+  /** A saved RPC event record to read for the ledgers the RPC no longer keeps. */
+  savedEventsPath?: string | null;
 }
 
 export interface ReconciliationConfig extends Omit<KeylessDeployment, "redeemers"> {
   holders: string[];
   providedHolders: string[];
+  savedEvents?: SavedEventRecord;
 }
 
 export interface MarketContracts {
@@ -881,12 +887,19 @@ interface EventFetchResult {
   warnings: string[];
 }
 
+/** The saved events to read for ledgers before the RPC's window: up to `toLedger`. */
+interface SavedPart {
+  record: SavedEventRecord;
+  toLedger: number;
+}
+
 async function fetchEvents(
   server: Server,
   health: Api.GetHealthResponse,
   contractIds: readonly string[],
   cutoffLedger: number,
   observe: LedgerObserver,
+  saved: SavedPart | null = null,
 ): Promise<EventFetchResult> {
   if (health.latestLedger <= 0 || contractIds.length === 0) {
     return { events: [], warnings: [] };
@@ -898,6 +911,19 @@ async function fetchEvents(
   const targetLedger = Math.min(health.latestLedger, cutoffLedger);
   const events: EventEnvelope[] = [];
   const warnings: string[] = [];
+  if (saved) {
+    const savedTo = Math.min(saved.toLedger, targetLedger);
+    for (const id of contractIds) {
+      if (!saved.record.contracts.has(id)) {
+        warnings.push(
+          `the saved record ${saved.record.file} has no events of ${id}, so its events in ledgers ${saved.record.fromLedger} to ${savedTo} are not read`,
+        );
+      }
+    }
+    for (const event of savedEventsIn(saved.record, contractIds, saved.record.fromLedger, savedTo)) {
+      if (event.inSuccessfulContractCall !== false) events.push(fromApiEvent(event));
+    }
+  }
   if (targetLedger < cutoffLedger) {
     warnings.push(
       `RPC latest ledger ${health.latestLedger} is behind the chosen cutoff ledger ${cutoffLedger}; event traversal stopped at ledger ${targetLedger}`,
@@ -1156,7 +1182,17 @@ async function collectReconciliationOnce(
   const eventStart =
     health.oldestLedger > 1 ? health.oldestLedger + EVENT_RETENTION_HEADROOM : 1;
   const eventHealth = { ...health, oldestLedger: eventStart };
-  if (health.oldestLedger > 1) {
+  // Ledgers the RPC no longer keeps are read from the saved record, when one
+  // was given and reaches further back.
+  const record = params.savedEvents;
+  const saved: SavedPart | null =
+    record && record.fromLedger < eventStart ? { record, toLedger: eventStart - 1 } : null;
+  const firstLedger = saved ? saved.record.fromLedger : eventStart;
+  if (saved) {
+    warnings.push(
+      `RPC event retention starts at ledger ${health.oldestLedger}; events are read from the RPC from ledger ${eventStart}, and from the saved record ${saved.record.file} (read from ${saved.record.rpcUrl} at ${saved.record.readAt}) for ledgers ${firstLedger} to ${saved.toLedger}, so events before ledger ${firstLedger} are not read`,
+    );
+  } else if (health.oldestLedger > 1) {
     warnings.push(
       `RPC event retention starts at ledger ${health.oldestLedger}; events are read from ledger ${eventStart}, so events before that ledger are not read`,
     );
@@ -1385,6 +1421,7 @@ async function collectReconciliationOnce(
     [params.cover, ...escrowIds],
     cutoffLedger,
     observe,
+    saved,
   );
   warnings.push(...coverEscrowEvents.warnings);
   const gatedEvents = await fetchEvents(
@@ -1393,9 +1430,10 @@ async function collectReconciliationOnce(
     [params.gated],
     cutoffLedger,
     observe,
+    saved,
   );
   warnings.push(...gatedEvents.warnings);
-  const cashEvents = await fetchEvents(server, eventHealth, [cash], cutoffLedger, observe);
+  const cashEvents = await fetchEvents(server, eventHealth, [cash], cutoffLedger, observe, saved);
   warnings.push(...cashEvents.warnings);
   const escrowIdSet = new Set(escrowIds);
   const coverEvents: CoverEvent[] = [];
@@ -1597,7 +1635,7 @@ async function collectReconciliationOnce(
     contracts: { cover: params.cover, pool: params.pool, gated: params.gated, note, cash },
     snapshot,
     collection: { startLedger: snapshot.ledger, cutoffLedger, endLedger },
-    health: { oldestLedger: eventStart, latestLedger: health.latestLedger },
+    health: { oldestLedger: firstLedger, latestLedger: health.latestLedger },
     eventWarnings: [...new Set(warnings)],
     eventMissingEvidence,
     cover: {
@@ -3648,11 +3686,18 @@ export async function runReconcileCli(
     console.log(RECONCILE_USAGE);
     return null;
   }
-  const config = resolveReconciliationConfig(
+  const resolved = resolveReconciliationConfig(
     args.overrides,
     args.holders,
     env,
   );
+  const savedEvents = args.savedEventsPath ? readSavedEventRecord(args.savedEventsPath) : undefined;
+  if (savedEvents && savedEvents.network !== resolved.network) {
+    throw new Error(
+      `the saved record ${savedEvents.file} is of ${savedEvents.network}, not of the deployment's network ${resolved.network}`,
+    );
+  }
+  const config: ReconciliationConfig = savedEvents ? { ...resolved, savedEvents } : resolved;
   logger?.info(
     `reconcile network=${config.network} rpc=${sanitizeRpcOrigin(config.rpcUrl, config.network)} deployment=${config.deploymentPath} cover=${config.cover} pool=${config.pool} gated=${config.gated}`,
   );

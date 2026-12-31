@@ -181,6 +181,7 @@ import {
   reconcileCoveredMarket,
   resolveReconciliationConfig,
 } from "../src/reconciliation";
+import { parseSavedEventRecord, type SavedEventRecord } from "../src/saved-events";
 import type { Logger } from "../src/logger";
 
 function escrowAddressForCounter(_cover: string, index: number, _passphrase: string): string {
@@ -358,7 +359,7 @@ describe("reconciliation CLI collection pipeline", () => {
     );
   }
 
-  async function reconcileConfiguredHolder(holder: string) {
+  async function reconcileConfiguredHolder(holder: string, savedEvents?: SavedEventRecord) {
     tempDir = mkdtempSync(path.join(tmpdir(), "keeper-recon-r07-"));
     const deploymentPath = path.join(tempDir, "deployment.json");
     writeFileSync(
@@ -377,7 +378,7 @@ describe("reconciliation CLI collection pipeline", () => {
       "utf8",
     );
     const config = resolveReconciliationConfig({ deploymentPath }, [], {});
-    return reconcileCoveredMarket(config);
+    return reconcileCoveredMarket(savedEvents ? { ...config, savedEvents } : config);
   }
 
   it("runs read-only collection with pagination, holder batching, storage decoding and malformed event isolation", async () => {
@@ -976,6 +977,112 @@ describe("reconciliation CLI collection pipeline", () => {
     expect(loan.finalDelivery.status).toBe("taken_back_by_issuer");
     expect(report.coverage.warnings.join(" ")).not.toMatch(/flow difference/);
     expect(report.holders.map((entry) => entry.address)).not.toContain(issuer);
+  });
+
+  it("reads the ledgers the RPC no longer keeps from a saved event record, and says so", async () => {
+    const holder = account(3021);
+    const borrower = account(3022);
+    const buyer = account(3023);
+    const issuer = account(3024);
+    const escrow = escrowAddressForCounter(mocks.ids.cover, 0, PASS);
+    mocks.coverGatedBalance = 0n;
+    mocks.pooledNotes = 0n;
+    mocks.pooledGated = 0n;
+    mocks.loanAt = async (index) => ({ result: index === 0 ? escrow : null, ledger: mocks.ledger.tx });
+    mocks.escrowLoan = () => ({
+      cover: mocks.ids.cover,
+      pool: mocks.ids.pool,
+      gated: mocks.ids.gated,
+      note: mocks.ids.note,
+      cash: mocks.ids.cash,
+      borrower,
+      buyer,
+      reserve: ONE * 17n,
+      collateral_amount: ONE * 20n,
+      borrowed: ONE * 16n,
+      maturity: 0n,
+      status: 2,
+    });
+    wireServerMocks();
+    // The RPC now keeps ledgers 22000 to 25000 only: the deposit and the take-back are older.
+    mocks.getHealth.mockImplementation(() => ({
+      status: "healthy",
+      oldestLedger: 22_000,
+      latestLedger: mocks.ledger.latest,
+      ledgerRetentionWindow: 3_000,
+      latestLedgerCloseTime: "1797693747",
+      oldestLedgerCloseTime: "1797690000",
+    }));
+    mocks.getEvents.mockImplementation((request: Api.GetEventsRequest) => {
+      if (request.startLedger !== undefined && request.startLedger < 22_000) {
+        throw { code: -32600, message: "startLedger must be within the ledger range: 22000 - 25000" };
+      }
+      return eventResponse([], cursorFor(mocks.ledger.latest));
+    });
+    seedCoverInstance();
+    const escrowInstanceKey = contractKey(escrow, xdr.ScVal.scvLedgerKeyContractInstance());
+    mocks.ledgerEntries.set(
+      escrowInstanceKey.toXDR("base64"),
+      ledgerEntry(
+        escrowInstanceKey,
+        xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [],
+          }),
+        ),
+      ),
+    );
+    const raw = (id: string, ledger: number, topic: xdr.ScVal[]) => ({
+      type: "contract",
+      ledger,
+      ledgerClosedAt: "2026-12-20T15:00:00Z",
+      contractId: mocks.ids.gated,
+      id,
+      operationIndex: 0,
+      transactionIndex: 0,
+      txHash: "ab".repeat(32),
+      topic: topic.map((item) => item.toXDR("base64")),
+      value: nativeToScVal(ONE * 20n, { type: "i128" }).toXDR("base64"),
+    });
+    const record = {
+      schemaVersion: 1,
+      kind: "rpc-events",
+      network: "local",
+      source: { rpcUrl: "http://localhost:8000/rpc", method: "getEvents", readAt: "2026-12-31T06:38:32.597Z" },
+      ledgerRange: { from: 15_000, to: 25_000 },
+      contracts: [mocks.ids.cover, mocks.ids.gated, mocks.ids.cash, escrow],
+      events: [
+        raw("0000000000000000005000-0000000000", 20_000, [
+          xdr.ScVal.scvSymbol("transfer"),
+          new Address(borrower).toScVal(),
+          new Address(escrow).toScVal(),
+          xdr.ScVal.scvString(`GATED:${issuer}`),
+        ]),
+        raw("0000000000000000006000-0000000000", 21_000, [
+          xdr.ScVal.scvSymbol("clawback"),
+          new Address(escrow).toScVal(),
+          xdr.ScVal.scvString(`GATED:${issuer}`),
+        ]),
+      ],
+    };
+
+    const without = await reconcileConfiguredHolder(holder);
+    expect(without.loans[0]?.finalDelivery.status).not.toBe("taken_back_by_issuer");
+    expect(without.coverage.eventWindow.oldestLedger).toBe(22_720);
+
+    const savedEvents = parseSavedEventRecord(record, "saved.json");
+    const report = await reconcileConfiguredHolder(holder, savedEvents);
+    const loan = report.loans[0];
+    if (!loan) throw new Error("missing taken-back loan");
+    expect(loan.escrowCustody.exits[0]).toMatchObject({ quantity: ONE * 20n, recipient: issuer, reason: "issuer_take_back" });
+    expect(loan.finalDelivery.status).toBe("taken_back_by_issuer");
+    expect(report.coverage.eventWindow.oldestLedger).toBe(15_000);
+    expect(report.coverage.warnings).toContain(
+      "RPC event retention starts at ledger 22000; events are read from the RPC from ledger 22720, and from the saved record saved.json (read from http://localhost:8000/rpc at 2026-12-31T06:38:32.597Z) for ledgers 15000 to 22719, so events before ledger 15000 are not read",
+    );
+    // The RPC itself is never asked for a ledger it no longer keeps.
+    expect(mocks.eventCalls.every((call) => call.startLedger === undefined || call.startLedger >= 22_000)).toBe(true);
   });
 
   it("reads an account with no GATED trustline as holding none instead of a failed read", async () => {

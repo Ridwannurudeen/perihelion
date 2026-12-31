@@ -454,8 +454,16 @@ directory is `reconciliation-report` in the current directory.
 ### Inputs
 
 Options are `--network <local|testnet>`, `--rpc-url <url>`,
-`--deployment <path>`, `--out <directory>` and repeatable `--holder <address>`
-for additional holder or counterparty candidates. The environment variables
+`--deployment <path>`, `--out <directory>`, repeatable `--holder <address>`
+for additional holder or counterparty candidates, and `--saved-events <path>`.
+The last names a record of contract events saved from the RPC before it dropped
+them, such as `deployments/rpc-events-fresh.json` for the live covered market
+(written by `scripts/history/save-events.mjs`). Testnet's RPC keeps about a
+week of events and Horizon keeps none, so for ledgers before the RPC's window
+the report reads the saved events instead. Its first warning then names the
+record, the RPC it was read from and when, and the ledgers taken from it, and
+`coverage.eventWindow` starts at the record's first ledger. A contract the
+record does not list gets its own warning that its older events are not read. The environment variables
 `KEEPER_NETWORK`, `KEEPER_DEPLOYMENT`, `KEEPER_RPC_URL` and
 `KEEPER_REDEEMERS` are read with the same precedence as the keeper; no keeper
 key or identity is needed.

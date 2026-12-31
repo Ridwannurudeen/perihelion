@@ -19,6 +19,7 @@ export type RunMode = "once" | "watch" | "reconcile";
 export interface ReconcileArgs {
   outputDir: string | null;
   holders: string[];
+  savedEventsPath: string | null;
 }
 
 export interface ParsedArgs {
@@ -59,7 +60,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let help = false;
   let reconcile: ReconcileArgs | undefined;
   if (mode === "reconcile") {
-    reconcile = { outputDir: null, holders: [] };
+    reconcile = { outputDir: null, holders: [], savedEventsPath: null };
   }
   for (let i = mode === null ? 0 : 1; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -77,6 +78,12 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       if (arg === "--holder") {
         if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
         if (reconcile) reconcile.holders.push(argv[i + 1]);
+        i += 1;
+        continue;
+      }
+      if (arg === "--saved-events") {
+        if (i + 1 >= argv.length) throw new Error(`option "${arg}" needs a value`);
+        if (reconcile) reconcile.savedEventsPath = argv[i + 1];
         i += 1;
         continue;
       }
@@ -118,7 +125,7 @@ or KEEPER_WATCH_ONLY=true.
 Redeemer candidates: deployment redeemers/roles plus KEEPER_REDEEMERS (comma-separated).
 
 Read-only reconciliation report:
-  perihelion-keeper reconcile --deployment <path> [--out <directory>] [--holder <address>]`;
+  perihelion-keeper reconcile --deployment <path> [--out <directory>] [--holder <address>] [--saved-events <path>]`;
 
 export async function runCli(
   argv: readonly string[],
@@ -138,6 +145,7 @@ export async function runCli(
         },
         outputDir: parsed.reconcile?.outputDir ?? null,
         holders: parsed.reconcile?.holders ?? [],
+        savedEventsPath: parsed.reconcile?.savedEventsPath ?? null,
         help: parsed.help,
       },
       env,
