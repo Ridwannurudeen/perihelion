@@ -21,6 +21,7 @@ import {
   LOAN_ENDINGS,
   embeddedLoanEvidence,
   explorerUrlFor,
+  horizonUrlFor,
   parseLoanEvidence,
   type FailedAttemptReason,
   type LoanEnding,
@@ -451,12 +452,13 @@ function LoanPanel({
           <p>
             {isLocal
               ? "Local test run. These hashes have no public explorer."
-              : "Each transaction opens on Stellar Expert."}
+              : "Each transaction opens on Stellar Expert and on Horizon, Stellar's own record of it."}
           </p>
         </div>
         <ol className="loan-steps">
           {loan.steps.map((step, index) => {
             const url = explorerUrlFor(evidence, step.txHash);
+            const horizon = horizonUrlFor(evidence, step.txHash);
             const isKey = index === keyIndex;
             const short = shortHash(step.txHash);
             return (
@@ -497,6 +499,22 @@ function LoanPanel({
                           aria-label={`View transaction ${short} on Stellar Expert (opens in a new tab)`}
                         >
                           View transaction
+                          <span aria-hidden="true"> ↗</span>
+                        </a>
+                      </>
+                    ) : null}
+                    {horizon ? (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <a
+                          className="loan-tx-link"
+                          href={horizon}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Open transaction ${step.txHash} on Horizon`}
+                          aria-label={`View transaction ${short} on Horizon (opens in a new tab)`}
+                        >
+                          Horizon
                           <span aria-hidden="true"> ↗</span>
                         </a>
                       </>

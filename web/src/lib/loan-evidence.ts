@@ -1635,6 +1635,16 @@ export function explorerUrlFor(
   return `https://stellar.expert/explorer/testnet/tx/${txHash.toLowerCase()}`;
 }
 
+/** The same transaction on Horizon, which keeps it after testnet's RPC has dropped it. */
+export function horizonUrlFor(
+  evidence: LoanEvidenceFile,
+  txHash: string,
+): string | null {
+  if (evidence.network !== "testnet") return null;
+  if (!TX_HASH.test(txHash)) return null;
+  return `https://horizon-testnet.stellar.org/transactions/${txHash.toLowerCase()}`;
+}
+
 /** Read the build-time embedded loan evidence value without failing in tests. */
 export function embeddedLoanEvidence(): unknown {
   try {

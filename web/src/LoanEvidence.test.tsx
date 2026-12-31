@@ -403,6 +403,20 @@ describe("loan evidence screen", () => {
     expect(html).not.toContain("Local test data");
   });
 
+  it("links every testnet step to Horizon as well, which keeps the transaction after the RPC's week", () => {
+    const testnet = clone();
+    delete testnet.fixtureNote;
+    testnet.network = "testnet";
+    const html = render(testnet, "frozen");
+    for (const step of testnet.loans.frozen.steps) {
+      expect(html).toContain(`href="https://horizon-testnet.stellar.org/transactions/${step.txHash}"`);
+    }
+    const short = `${testnet.loans.frozen.steps[0]!.txHash.slice(0, 10)}…${testnet.loans.frozen.steps[0]!.txHash.slice(-8)}`;
+    expect(html).toContain(`aria-label="View transaction ${short} on Horizon (opens in a new tab)"`);
+    expect(html).toContain("Each transaction opens on Stellar Expert and on Horizon, Stellar&#x27;s own record of it.");
+    expect(render(fixture, "frozen")).not.toContain("horizon-testnet.stellar.org");
+  });
+
   it("gives the paid buyer its own tab only when quote-loans data exists", () => {
     const hidden = render(fixture, "paid");
     expect(hidden).not.toContain("Paid buyer");
